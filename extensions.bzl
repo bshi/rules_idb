@@ -7,39 +7,52 @@ install and a Homebrew tap. The checksum ensures the fetch is reproducible.
 The archive and checksum match `brew install facebook/fb/idb-companion`, so
 fetching it here loses nothing.
 
-Note two details about the pinned binary:
+Note three details about the pinned binary:
 
-**v1.1.8 is four years old and is still the current binary.** It is the last
-upstream release that includes a built artifact. The project remains active,
-but you must build from source against a full Xcode to get a newer version.
-The binary loads Xcode's private frameworks, making its age a practical risk.
-Therefore, we verify the pin rather than assuming it works:
-`bazel run @rules_idb//:idb -- list` successfully enumerates the host's
-simulators, and `describe` reports the screen geometry. We confirmed both
-commands against Xcode 26.
+**It is a prerelease, and it runs only on Apple Silicon.** Upstream marks
+every tag as a prerelease, so there is no stable release to prefer. The
+Homebrew formula ships v1.5.0.b3, and so does this extension. Upstream builds
+each release on a macOS 26 runner, for arm64 only. As a result, the binary
+needs macOS 15 or newer, Xcode 26 or newer, and an Apple Silicon host. The
+extension fails on an Intel Mac. The last universal release, v1.1.8, is from
+2022 and predates Xcode 26.
 
-**No codesign step runs here.** The Homebrew formula re-signs the dSYM shims
-after installation because it moves them into the Cellar. Bazel extracts the
-archive exactly as shipped. The binary finds its frameworks using the
-`@executable_path/../Frameworks` rpath, so the original signatures remain
-valid. Adding a `codesign` call would unnecessarily require the host
-toolchain in the path.
+**The whole archive must stay together.** The archive has no top-level
+directory. The companion executable sits at the root, beside `idb-repl`, the
+SwiftPM resource bundles, and a `Resources/` directory. `Resources/` holds
+the shim dylibs, SimulatorFrameworkBridge, and ReplHost.app. The companion
+finds `Resources/` next to its own executable after it resolves symlinks.
+This is why Bazel's runfiles symlink works: it resolves into this repository,
+where `Resources/` is a real directory. A target that takes only the
+executable produces a companion that crashes on startup.
+
+**No codesign step runs here.** Upstream's release workflow signs the
+executables, the shim dylibs, and the bundles with an ad-hoc signature. Bazel
+extracts the archive exactly as shipped, so the signatures remain valid. A
+`codesign` call would needlessly require the host toolchain in the path.
+
+To update the pin, set `_VERSION` and `_SHA256`. Upstream publishes the
+checksum beside the archive as `idb-companion.macos-arm64.tar.gz.sha256`.
 """
 
-_VERSION = "1.1.8"
+_VERSION = "1.5.0.b3"
 
-# We use one universal (arm64 + x86_64) archive, so we do not need a
-# per-platform table. Only macOS hosts can run this binary.
-_SHA256 = "3b72cc6a9a5b1a22a188205a84090d3a294347a846180efd755cf1a3c848e3e7"
+# Upstream builds arm64 only, so there is one archive and no per-platform
+# table. Only Apple Silicon Macs can run this binary.
+_SHA256 = "d282ad759b6a21a86a5b5a111c5f1ef33f47ec65e533558c7ef293ccab8194c7"
 
 _BUILD = """\
-# The companion binary and the frameworks it loads. They must travel together
-# because the binary resolves frameworks using @executable_path/../Frameworks.
-# A target that takes only bin/idb_companion will produce a binary that
-# cannot start.
+# The whole archive. The companion finds Resources/ next to its own
+# executable and loads the SwiftPM bundles from the same place, so every
+# file must be present. A target that takes only idb_companion produces a
+# binary that cannot start.
 filegroup(
     name = "companion",
-    srcs = ["bin/idb_companion"] + glob(["Frameworks/**"], allow_empty = False),
+    srcs = glob(
+        ["**"],
+        exclude = ["BUILD.bazel"],
+        allow_empty = False,
+    ),
     visibility = ["//visibility:public"],
 )
 """
@@ -51,10 +64,17 @@ def _idb_companion_repo_impl(rctx):
         rctx.file("BUILD.bazel", 'filegroup(name = "companion", visibility = ["//visibility:public"])\n')
         return
 
+    if rctx.os.arch not in ("aarch64", "arm64"):
+        fail(
+            "idb_companion v{v} runs only on arm64, but this host is {arch}. ".format(v = _VERSION, arch = rctx.os.arch) +
+            "Upstream builds every v1.5.0 release for arm64 only. " +
+            "The last universal release, v1.1.8 from 2022, predates Xcode 26. " +
+            "rules_idb therefore supports only Apple Silicon Macs.",
+        )
+
     rctx.download_and_extract(
-        url = "https://github.com/facebook/idb/releases/download/v{v}/idb-companion.universal.tar.gz".format(v = _VERSION),
+        url = "https://github.com/facebook/idb/releases/download/v{v}/idb-companion.macos-arm64.tar.gz".format(v = _VERSION),
         sha256 = _SHA256,
-        stripPrefix = "idb-companion.universal",
     )
     rctx.file("BUILD.bazel", _BUILD)
 

@@ -22,9 +22,12 @@ project.
 
 ### Requirements
 
-You must run this on macOS with Xcode installed. On other operating systems,
-the binary marks itself incompatible. Bazel will skip it, which ensures that
-running `bazel test //...` in your project stays green on all platforms.
+You need an Apple Silicon Mac with macOS 15 or newer and Xcode 26 or newer.
+Upstream builds the pinned companion against that toolchain, for arm64 only.
+
+On other operating systems, the binary marks itself incompatible. Bazel skips
+it, so `bazel test //...` in your project stays green on all platforms. On an
+Intel Mac, the fetch fails with a message that explains the arm64 requirement.
 
 ### Installation
 
@@ -134,31 +137,38 @@ match.
 
 | Component | Version | Location |
 | --- | --- | --- |
-| `idb_companion` | v1.1.8, built Aug 2022 | `extensions.bzl` |
-| `idb.proto` | main, commit bb719ac9f3c8 | `idb/idb.proto` |
+| `idb_companion` | v1.5.0.b3, built 2026-08-19 | `extensions.bzl` |
+| `idb.proto` | tag v1.5.0.b3, commit 4cad3ae9db9f | `idb/idb.proto` |
 
-**Why the companion is old:** Version 1.1.8 is the last release where the
-upstream project built a binary. While the project is active, you must build
-newer versions from source against a full Xcode installation. Because the
-binary loads Xcode's private frameworks, its age is a genuine risk. However, we
-verified v1.1.8 against Xcode 26: it correctly lists simulators, reports screen
-geometry, and drives taps and typing.
+**Why we pin a prerelease:** Upstream marks every tag as a prerelease, so
+there is no stable release to prefer. The Homebrew formula
+`facebook/fb/idb-companion` ships v1.5.0.b3. Upstream builds each release on
+a macOS 26 runner with `./build.sh build all`. This is why the binary needs
+macOS 15, Xcode 26, and Apple Silicon.
 
-**Updating the proto:** The vendored `idb.proto` is the upstream file after
-running `buf format`. This formatter rewraps long streaming `rpc` lines but
-changes nothing else. To refresh the file, copy the new revision and run the
-formatter. Do not try to compare bytes directly against the upstream file.
+**Updating the companion:** Follow these steps:
 
-**The version trap:** Using a newer proto than the server creates a trap.
-Because we use proto3, the companion silently ignores any fields it does not
-recognise. If you send a request using a field added after 2022, the companion
-accepts the request but ignores the new field.
+1. Set `_VERSION` and `_SHA256` in `extensions.bzl`. Upstream publishes the
+   checksum beside the archive as `idb-companion.macos-arm64.tar.gz.sha256`.
+2. Re-vendor the proto from the same tag. See "Updating the proto".
+3. Run the commands under "Common tasks".
+4. Drive a booted simulator with `list`, `describe`, `ax`, and `tap`.
 
-For example, `AccessibilityInfo` has new fields (`marker`, `match_key`,
-`depth`, and `keys`) that postdate our pinned binary. If you try to use them,
-the filter silently does nothing. Because of this, the `ax` command only sets
-the `format` field and leaves filtering to the caller. Always check a new
-field's age before you send it.
+**Updating the proto:** The vendored `idb.proto` is a byte-for-byte copy of
+`proto/idb.proto` at the pinned tag. Copy the file from the new tag, then
+record its sha256 in `idb/BUILD.bazel`.
+
+**The version trap:** Pin the proto and the binary to the same tag. We use
+proto3, so the companion silently ignores any field it does not recognise.
+If you pin the proto ahead of the binary, a client can send a field that the
+server accepts but ignores. The request then appears to succeed but does
+something else.
+
+The `ax` command guards against this. It sets only the `format` field and
+leaves filtering to the caller. The pinned binary honours the request's filter
+fields (`marker`, `match_key`, `depth`, and `keys`) today. Before you send a
+new field, read upstream's history and confirm the field is older than the
+pinned companion.
 
 ### Common tasks
 
@@ -170,6 +180,10 @@ bazel run //:gazelle
 bazel run @rules_go//go -- mod tidy
 bazel mod tidy
 ```
+
+Then drive a booted simulator with `list`, `describe`, `ax`, and `tap`. This
+confirms that the pinned companion starts, reports its port, and finds its
+`Resources/` directory.
 
 The `go.mod` file exists so Gazelle can resolve imports, not so `go build`
 works. Bazel generates the bindings in the `idb/` folder and we never check

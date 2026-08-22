@@ -13,22 +13,29 @@ package idb;
 service CompanionService {
   // Management
   rpc connect(ConnectRequest) returns (ConnectResponse) {}
-  rpc debugserver(stream DebugServerRequest) returns (stream DebugServerResponse) {}
+  rpc debugserver(stream DebugServerRequest)
+      returns (stream DebugServerResponse) {}
   rpc dap(stream DapRequest) returns (stream DapResponse) {}
   rpc describe(TargetDescriptionRequest) returns (TargetDescriptionResponse) {}
   rpc install(stream InstallRequest) returns (stream InstallResponse) {}
-  rpc instruments_run(stream InstrumentsRunRequest) returns (stream InstrumentsRunResponse) {}
+  rpc instruments_run(stream InstrumentsRunRequest)
+      returns (stream InstrumentsRunResponse) {}
   rpc log(LogRequest) returns (stream LogResponse) {}
-  rpc xctrace_record(stream XctraceRecordRequest) returns (stream XctraceRecordResponse) {}
+  rpc xctrace_record(stream XctraceRecordRequest)
+      returns (stream XctraceRecordResponse) {}
   // Interaction
-  rpc accessibility_info(AccessibilityInfoRequest) returns (AccessibilityInfoResponse) {}
-  rpc accessibility_action(AccessibilityActionRequest) returns (AccessibilityActionResponse) {}
+  rpc accessibility_info(AccessibilityInfoRequest)
+      returns (AccessibilityInfoResponse) {}
+  rpc accessibility_action(AccessibilityActionRequest)
+      returns (AccessibilityActionResponse) {}
   rpc focus(FocusRequest) returns (FocusResponse) {}
   rpc hid(stream HIDEvent) returns (HIDResponse) {}
   rpc open_url(OpenUrlRequest) returns (OpenUrlRequest) {}
   rpc set_location(SetLocationRequest) returns (SetLocationResponse) {}
-  rpc send_notification(SendNotificationRequest) returns (SendNotificationResponse) {}
-  rpc simulate_memory_warning(SimulateMemoryWarningRequest) returns (SimulateMemoryWarningResponse) {}
+  rpc send_notification(SendNotificationRequest)
+      returns (SendNotificationResponse) {}
+  rpc simulate_memory_warning(SimulateMemoryWarningRequest)
+      returns (SimulateMemoryWarningResponse) {}
   // Settings
   rpc approve(ApproveRequest) returns (ApproveResponse) {}
   rpc revoke(RevokeRequest) returns (RevokeResponse) {}
@@ -37,8 +44,10 @@ service CompanionService {
   rpc contacts_clear(ContactsClearRequest) returns (ContactsClearResponse) {}
   rpc photos_clear(PhotosClearRequest) returns (PhotosClearResponse) {}
   rpc setting(SettingRequest) returns (SettingResponse) {} // Sets settings
-  rpc get_setting(GetSettingRequest) returns (GetSettingResponse) {} // Gets current setting
-  rpc list_settings(ListSettingRequest) returns (ListSettingResponse) {} // Lists available settings
+  rpc get_setting(GetSettingRequest) returns (GetSettingResponse) {
+  } // Gets current setting
+  rpc list_settings(ListSettingRequest) returns (ListSettingResponse) {
+  } // Lists available settings
   // App
   rpc launch(stream LaunchRequest) returns (stream LaunchResponse) {}
   rpc list_apps(ListAppsRequest) returns (ListAppsResponse) {}
@@ -48,14 +57,17 @@ service CompanionService {
   rpc add_media(stream AddMediaRequest) returns (AddMediaResponse) {}
   rpc record(stream RecordRequest) returns (stream RecordResponse) {}
   rpc screenshot(ScreenshotRequest) returns (ScreenshotResponse) {}
-  rpc video_stream(stream VideoStreamRequest) returns (stream VideoStreamResponse) {}
+  rpc video_stream(stream VideoStreamRequest)
+      returns (stream VideoStreamResponse) {}
   // Crash Operations
   rpc crash_delete(CrashLogQuery) returns (CrashLogResponse) {}
   rpc crash_list(CrashLogQuery) returns (CrashLogResponse) {}
   rpc crash_show(CrashShowRequest) returns (CrashShowResponse) {}
   // xctest operations
-  rpc xctest_list_bundles(XctestListBundlesRequest) returns (XctestListBundlesResponse) {}
-  rpc xctest_list_tests(XctestListTestsRequest) returns (XctestListTestsResponse) {}
+  rpc xctest_list_bundles(XctestListBundlesRequest)
+      returns (XctestListBundlesResponse) {}
+  rpc xctest_list_tests(XctestListTestsRequest)
+      returns (XctestListTestsResponse) {}
   rpc xctest_run(XctestRunRequest) returns (stream XctestRunResponse) {}
   rpc repl(stream ReplRequest) returns (stream ReplResponse) {}
   // File Operations
@@ -198,7 +210,7 @@ message InstallRequest {
     string name_hint = 3;
     bool make_debuggable = 4;
     string bundle_id = 5; //(2022-03-02) REMOVE, For back compatibility only.
-    // Link dSYM to app bundle_id
+                          // Link dSYM to app bundle_id
     LinkDsymToBundle link_dsym_to_bundle = 6;
     bool override_modification_time = 7;
     bool skip_signing_bundles = 8;
@@ -231,6 +243,21 @@ message AccessibilityInfoRequest {
   enum Format {
     LEGACY = 0;
     NESTED = 1;
+    // A consolidated document: the element tree plus the read's provenance
+    // (which backend served it, what was asked, screen bounds, truncation,
+    // any blocking modal). An older server does not recognize this value and
+    // falls back to LEGACY — a caller can detect that by the response shape.
+    COMPLETE = 2;
+  }
+  // Which backend serves the read. UNSPECIFIED preserves the historical
+  // behaviour, so an older client — or one that does not ask — is unaffected;
+  // an older server ignores this field entirely and serves the read as if it
+  // were unset.
+  enum Backend {
+    BACKEND_UNSPECIFIED = 0;
+    AX = 1;
+    AXBRIDGE = 2;
+    AXBRIDGE_PERSISTENT = 3;
   }
   Point point = 2;
   Format format = 3;
@@ -242,6 +269,14 @@ message AccessibilityInfoRequest {
   // Restricts the described accessibility keys to this set; an empty list
   // returns the default key set.
   repeated string keys = 7;
+  Backend backend = 8;
+  // Collect element counts and timings for the read. Reported by the COMPLETE
+  // format only; the legacy formats collect but have nowhere to report, so
+  // their output is unchanged.
+  bool profile = 9;
+  // Collect upper-region frame coverage for the read. Reported by the
+  // COMPLETE format only, like profile.
+  bool collect_frame_coverage = 10;
 }
 
 message AccessibilityInfoResponse {

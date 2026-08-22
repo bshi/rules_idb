@@ -213,7 +213,7 @@
   "moduleExtensions": {
     "//:extensions.bzl%idb_companion": {
       "general": {
-        "bzlTransitiveDigest": "w6UVjULwo0dfoO1vcl/jXlvU+oBW8b2Uiyhh602lCT0=",
+        "bzlTransitiveDigest": "SuvwDFTAZEroLkrF47/fal96rmun+hNt0pTFNG/w3eA=",
         "usagesDigest": "uUVaO69zazaeFp5zTKeIQNq1nNz3f6D4Z+zp7q93KcQ=",
         "recordedInputs": [],
         "generatedRepoSpecs": {

@@ -43,11 +43,13 @@ import (
 	"github.com/bshi/rules_idb/idb"
 )
 
-// companionRunfile specifies where Bazel places the pinned binary. The
-// binary loads frameworks that sit beside it using an
-// @executable_path/../Frameworks rpath. Therefore, the entire directory tree
-// must be present in the runfiles, not just this single executable file.
-const companionRunfile = "idb_companion/bin/idb_companion"
+// companionRunfile is where Bazel places the pinned binary. The companion
+// finds its Resources/ directory, which holds the shim dylibs and helper
+// tools, next to its own executable after it resolves symlinks. It loads
+// the SwiftPM bundles from the same place. Therefore the whole archive must
+// be present in the runfiles, not just this one file. The runfiles symlink
+// resolves into the extracted archive, where those files are real.
+const companionRunfile = "idb_companion/idb_companion"
 
 func main() {
 	log.SetFlags(0)
@@ -282,11 +284,12 @@ func describe(ctx context.Context, client idb.CompanionServiceClient) error {
 // accessibility prints the whole-screen accessibility tree, as the JSON the
 // companion provides.
 //
-// The request sets only the format field. The vendored proto includes newer
-// fields (marker, match_key, depth, and keys) that did not exist when the
-// pinned companion was built. Because the companion ignores unknown fields,
-// setting those filters here would silently fail and return the entire tree
-// anyway. Therefore, the caller must perform any filtering.
+// The request sets only the format field; the caller does any filtering.
+// The vendored proto and the pinned companion come from the same upstream
+// tag, so the companion honours every filter field in the request (marker,
+// match_key, depth, and keys). A proto3 server ignores fields it does not
+// know. If the proto were pinned ahead of the binary, a newer filter would
+// silently return the whole tree instead of failing.
 func accessibility(ctx context.Context, client idb.CompanionServiceClient) error {
 	response, err := client.AccessibilityInfo(ctx, &idb.AccessibilityInfoRequest{
 		Format: idb.AccessibilityInfoRequest_NESTED,
