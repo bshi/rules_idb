@@ -1,0 +1,29 @@
+"""rules_idb: drive an iOS simulator from Bazel.
+
+`bazel run @rules_idb//:idb -- …` taps, types and reads the accessibility tree
+of a running simulator. See README.md.
+"""
+
+module(
+    name = "rules_idb",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rules_go", version = "0.61.1")
+bazel_dep(name = "gazelle", version = "0.51.3")
+bazel_dep(name = "protobuf", version = "34.0.bcr.1", repo_name = "com_google_protobuf")
+bazel_dep(name = "platforms", version = "1.1.0")
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.25.11")
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(go_deps, "org_golang_google_grpc")
+
+# The pinned idb_companion binary (//:extensions.bzl). This module declares the
+# extension, so a module that depends on rules_idb gets @idb_companion through
+# the dependency graph and wires nothing itself. macOS only; the extension
+# fetches nothing elsewhere.
+idb_companion = use_extension("//:extensions.bzl", "idb_companion")
+use_repo(idb_companion, "idb_companion")

@@ -1,0 +1,46 @@
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_go//proto:def.bzl", "go_grpc_library")
+
+# Vendored proto/idb.proto from facebook/idb, the wire contract of the
+# idb_companion gRPC server that //cmd/idb drives. Upstream ships no Bazel and
+# no release artifact for the proto, so the file is vendored here.
+# Do not edit it by hand.
+#
+# Taken from commit bb719ac9f3c8 (2026-07-24), sha256
+# fc2d0fd447cc8c6835e95d2bcec8c6684ab806118658a89b389315b5722984aa, then run
+# through buf format, which only rewraps the long streaming rpc lines; no name,
+# type or field number moves. The in-tree file is therefore not byte-identical
+# to upstream, and refreshing it means copying the new revision and formatting
+# it again rather than diffing bytes.
+#
+# The companion binary itself is pinned separately, by digest, in
+# //:extensions.bzl. The two versions are independent: the proto comes from
+# main, the binary from the last release that shipped one (v1.1.8). Field
+# numbers are what bind them, and those have not moved.
+#
+# idb.proto imports nothing and declares no go_package, so go_grpc_library
+# supplies the import path.
+#
+# Hand-maintained; the proto is not ours to regenerate.
+# gazelle:ignore
+
+package(default_visibility = ["//visibility:public"])
+
+licenses(["notice"])  # MIT, see LICENSE
+
+exports_files(["idb.proto"])
+
+proto_library(
+    name = "idb_proto",
+    srcs = ["idb.proto"],
+    strip_import_prefix = "/idb",
+)
+
+# Messages and a gRPC client. go_grpc_library is go_proto_library with
+# rules_go's two stock compilers already named, so this module declares no
+# compiler of its own and pins no protoc plugin.
+go_grpc_library(
+    name = "idb",
+    importpath = "github.com/bshi/rules_idb/idb",
+    proto = ":idb_proto",
+)

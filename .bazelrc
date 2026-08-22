@@ -1,0 +1,10 @@
+# Hermetic, reproducible builds.
+common --enable_platform_specific_config
+
+# Fail fast on missing BUILD deps so Gazelle stays authoritative.
+build --incompatible_disallow_empty_glob
+
+# Keep test output useful.
+test --test_output=errors
+
+try-import %workspace%/.bazelrc.local

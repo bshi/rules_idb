@@ -1,0 +1,13 @@
+load("@gazelle//:def.bzl", "gazelle")
+
+# gazelle:prefix github.com/bshi/rules_idb
+
+gazelle(name = "gazelle")
+
+# `bazel run @rules_idb//:idb -- …` rather than `@rules_idb//cmd/idb`. The
+# command is the whole point of the module, so it answers to the module name.
+alias(
+    name = "idb",
+    actual = "//cmd/idb",
+    visibility = ["//visibility:public"],
+)
