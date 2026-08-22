@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 # Simulator automation. See main.go and the README at the repository root.
 #
@@ -7,7 +7,15 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
 go_library(
     name = "idb_lib",
-    srcs = ["main.go"],
+    srcs = [
+        "app.go",
+        "ax.go",
+        "diagnostics.go",
+        "files.go",
+        "hid.go",
+        "main.go",
+        "stream.go",
+    ],
     importpath = "github.com/bshi/rules_idb/cmd/idb",
     visibility = ["//visibility:private"],
     deps = [
@@ -24,4 +32,11 @@ go_binary(
     embed = [":idb_lib"],
     target_compatible_with = ["@platforms//os:macos"],  # keep: requires Xcode's private frameworks
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "idb_test",
+    srcs = ["hid_test.go"],
+    embed = [":idb_lib"],
+    deps = ["//idb"],
 )

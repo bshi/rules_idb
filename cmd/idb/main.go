@@ -1,25 +1,38 @@
-// Command idb automates an iOS simulator by providing taps, typing, and
-// access to the accessibility tree. It allows automated tests to check
-// changes in a real simulator without human interaction. Unlike AppleScript
-// keystroke injection, this approach does not require macOS Accessibility
-// permissions.
+// Command idb automates an iOS simulator. It taps, types, swipes, reads the
+// accessibility tree, launches apps, and takes screenshots. Automated tests
+// use it to check changes in a real simulator without a person at the
+// keyboard. Unlike AppleScript keystroke injection, it needs no macOS
+// Accessibility permission.
 //
-// The idb_companion server performs the actual work. The //:extensions.bzl
-// file pins this server by its digest. This command starts a companion
-// server for the target simulator, reads the port the server prints,
-// communicates via its gRPC API, and then stops the server. No background
-// processes remain running between command invocations.
+// The idb_companion server does the work. The //:extensions.bzl file pins
+// that server by digest. For every command except list, this command starts
+// a companion for the target simulator, reads the port the companion prints,
+// talks to it over gRPC, and stops it. No process stays running between
+// commands.
 //
 //	bazel run @rules_idb//:idb -- list
-//	bazel run @rules_idb//:idb -- -udid UDID tap 200 640
-//	bazel run @rules_idb//:idb -- -udid UDID text alice@example.test
-//	bazel run @rules_idb//:idb -- -udid UDID key 40          # Return
-//	bazel run @rules_idb//:idb -- -udid UDID ax
+//	bazel run @rules_idb//:idb -- tap 200 640
+//	bazel run @rules_idb//:idb -- tap General
+//	bazel run @rules_idb//:idb -- text alice@example.test
+//	bazel run @rules_idb//:idb -- key 40          # Return
+//	bazel run @rules_idb//:idb -- swipe 200 600 200 200
+//	bazel run @rules_idb//:idb -- ax
+//	bazel run @rules_idb//:idb -- screenshot out.png
 //
-// The `ax` command prints the accessibility tree, which helps callers find
-// controls reliably instead of guessing coordinates. It outputs each element
-// with its frame. Tapping the centre of that frame ensures a hit, regardless
-// of the screen size.
+// Run the command with no arguments to list every command. Each command
+// accepts -h and prints its own flags.
+//
+// The command set mirrors the upstream idb Python client at the pinned tag,
+// minus the sessions that must outlive a single command (debugserver, dap,
+// repl, instruments, and xctrace).
+//
+// The pinned companion crashes on every client-streaming call that reads
+// more than one request frame: install, add-media, push, record,
+// video-stream, tail, and launch -wait. Its requiredNext helper makes a new
+// iterator per read, and the NIO request stream allows only one. Those
+// commands send the same frames the upstream client sends, so they start
+// working when the pin moves to a companion with the fix. LIMITATIONS.md
+// explains the crash and the alternatives.
 package main
 
 import (
@@ -32,8 +45,12 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
@@ -51,36 +68,115 @@ import (
 // resolves into the extracted archive, where those files are real.
 const companionRunfile = "idb_companion/idb_companion"
 
+// options holds the global flags. Every command reads them through run.
+type options struct {
+	udid     string
+	only     string
+	logLevel string
+}
+
+// command is one subcommand. run receives the arguments after the command
+// name and parses its own flags.
+type command struct {
+	name    string
+	args    string
+	summary string
+	run     func(ctx context.Context, client idb.CompanionServiceClient, args []string) error
+}
+
+// group is a titled set of commands for the usage text.
+type group struct {
+	title    string
+	commands []command
+}
+
+// groups lists every command in the order the usage text prints them. The
+// list command is absent because it needs no server; run handles it first.
+var groups = []group{
+	{"Touch and keyboard", hidCommands},
+	{"Accessibility", axCommands},
+	{"Target and apps", appCommands},
+	{"Streams (run until the deadline or Ctrl-C)", streamCommands},
+	{"Files on the target", fileCommands},
+	{"Crash logs and XCTest", diagnosticCommands},
+}
+
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("idb: ")
 
-	udid := flag.String("udid", "", "simulator UDID; \"only\" picks the single booted one")
-	timeout := flag.Duration("timeout", 60*time.Second, "deadline for the whole command")
+	flag.Usage = printUsage
+	udid := flag.String("udid", "booted", "simulator UDID. \"booted\" picks the single booted simulator; \"only\" picks the single simulator of any state")
+	timeout := flag.Duration("timeout", 60*time.Second, "deadline for the whole command; streaming commands run until it passes")
+	logLevel := flag.String("log-level", "info", "companion log level on stderr: info or debug")
+	only := flag.String("only", "simulator", "target kinds the companion considers: simulator, device, or \"\" for both")
 	flag.Parse()
 
 	if flag.NArg() == 0 {
-		flag.Usage()
-		log.Fatal("no command; want one of list, describe, tap, text, key, ax")
+		printUsage()
+		os.Exit(2)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	// Ctrl-C ends the context. Streaming commands send their stop message
+	// on that signal, so a recording still reaches its file. A second
+	// Ctrl-C kills the process, because NotifyContext restores the default
+	// handler once the context ends.
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	if err := run(ctx, *udid, flag.Arg(0), flag.Args()[1:]); err != nil {
+	opts := options{udid: *udid, only: *only, logLevel: *logLevel}
+	if err := run(ctx, opts, flag.Arg(0), flag.Args()[1:]); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, udid, command string, args []string) error {
+func printUsage() {
+	w := flag.CommandLine.Output()
+	fmt.Fprintln(w, "usage: idb [flags] COMMAND [command flags] [arguments]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Flags:")
+	flag.PrintDefaults()
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Commands (each accepts -h):")
+	width := 0
+	for _, g := range groups {
+		for _, c := range g.commands {
+			if n := len(c.name + " " + c.args); n > width {
+				width = n
+			}
+		}
+	}
+	fmt.Fprintf(w, "  %-*s %s\n", width, "list", "print every simulator and device on this host")
+	for _, g := range groups {
+		fmt.Fprintf(w, "\n%s:\n", g.title)
+		for _, c := range g.commands {
+			fmt.Fprintf(w, "  %-*s %s\n", width, strings.TrimSpace(c.name+" "+c.args), c.summary)
+		}
+	}
+}
+
+func lookup(name string) (command, bool) {
+	for _, g := range groups {
+		for _, c := range g.commands {
+			if c.name == name {
+				return c, true
+			}
+		}
+	}
+	return command{}, false
+}
+
+func run(ctx context.Context, opts options, name string, args []string) error {
 	companion, err := companionPath()
 	if err != nil {
 		return err
 	}
 
 	// list needs no server: the companion answers it and exits.
-	if command == "list" {
-		list := exec.CommandContext(ctx, companion, "--list", "1")
+	if name == "list" {
+		list := exec.CommandContext(ctx, companion, append([]string{"--list", "1"}, onlyArgs(opts)...)...)
 		// Forward stderr. The companion writes there when it cannot reach
 		// CoreSimulator, and hiding that output leaves "exit status 1" as
 		// the whole diagnosis.
@@ -93,55 +189,49 @@ func run(ctx context.Context, udid, command string, args []string) error {
 		return nil
 	}
 
-	if udid == "" {
-		return fmt.Errorf("%s needs -udid", command)
+	cmd, ok := lookup(name)
+	if !ok {
+		return fmt.Errorf("unknown command %q; run idb with no arguments for the list", name)
+	}
+	if opts.udid == "" {
+		return fmt.Errorf("%s needs -udid", name)
+	}
+	// A help request needs no companion. The command's flag set exits
+	// inside Parse on -h, before it touches the client, so a nil client is
+	// safe here.
+	if wantsHelp(args) {
+		return cmd.run(ctx, nil, args)
 	}
 
-	client, stop, err := dial(ctx, companion, udid)
+	client, stop, err := dial(ctx, companion, opts)
 	if err != nil {
 		return err
 	}
 	defer stop()
 
-	switch command {
-	case "describe":
-		return describe(ctx, client)
-	case "ax":
-		return accessibility(ctx, client)
-	case "tap":
-		if len(args) != 2 {
-			return fmt.Errorf("tap wants x and y, got %d arguments", len(args))
+	return cmd.run(ctx, client, args)
+}
+
+func wantsHelp(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "-h", "-help", "--help":
+			return true
 		}
-		x, err := strconv.ParseFloat(args[0], 64)
-		if err != nil {
-			return fmt.Errorf("tap x: %w", err)
+		if !strings.HasPrefix(arg, "-") {
+			return false
 		}
-		y, err := strconv.ParseFloat(args[1], 64)
-		if err != nil {
-			return fmt.Errorf("tap y: %w", err)
-		}
-		return send(ctx, client, tap(x, y))
-	case "text":
-		if len(args) != 1 {
-			return fmt.Errorf("text wants one string, got %d arguments", len(args))
-		}
-		events, err := typing(args[0])
-		if err != nil {
-			return err
-		}
-		return send(ctx, client, events)
-	case "key":
-		if len(args) != 1 {
-			return fmt.Errorf("key wants one HID usage code, got %d arguments", len(args))
-		}
-		code, err := strconv.ParseUint(args[0], 10, 64)
-		if err != nil {
-			return fmt.Errorf("key: %w", err)
-		}
-		return send(ctx, client, press(keyAction(code)))
-	default:
-		return fmt.Errorf("unknown command %q", command)
 	}
+	return false
+}
+
+// onlyArgs returns the companion's --only flag, or nothing when the caller
+// asked for every target kind.
+func onlyArgs(opts options) []string {
+	if opts.only == "" {
+		return nil
+	}
+	return []string{"--only", opts.only}
 }
 
 // companionPath returns the path to the pinned idb_companion binary. It uses
@@ -158,17 +248,23 @@ func companionPath() (string, error) {
 	return path, nil
 }
 
-// dial starts an idb_companion server for the specified udid and returns a
-// gRPC client connected to it. The returned function stops the server.
-func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClient, func(), error) {
+// dial starts an idb_companion server for the target and returns a gRPC
+// client connected to it. The returned function stops the server.
+func dial(ctx context.Context, companion string, opts options) (idb.CompanionServiceClient, func(), error) {
 	// The port is 0, not the companion's default of 10882. Every invocation
 	// starts a new server, so a fixed port creates a race: a second command
 	// binds before the first has released the port, and fails with
 	// EADDRINUSE. Port 0 makes the OS assign a free port, and the companion
 	// reports the one it got.
-	cmd := exec.Command(companion, "--udid", udid, "--grpc-port", "0")
-	// The companion writes verbose logs to stderr and outputs a single JSON
-	// line to stdout.
+	//
+	// --only limits the target sets the companion builds. Without it, the
+	// companion also loads the device frameworks and waits up to five
+	// seconds for a device to appear before it resolves "booted" or "only".
+	args := []string{"--udid", opts.udid, "--grpc-port", "0", "--log-level", opts.logLevel}
+	args = append(args, onlyArgs(opts)...)
+	cmd := exec.Command(companion, args...)
+	// The companion writes its logs to stderr and a single JSON line to
+	// stdout.
 	cmd.Stderr = os.Stderr
 
 	// This is an os.Pipe, not cmd.StdoutPipe. The os/exec package closes a
@@ -208,7 +304,7 @@ func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClie
 		return nil, nil, err
 	}
 
-	// The companion server communicates using gRPC over cleartext HTTP/2.
+	// The companion server speaks gRPC over cleartext HTTP/2.
 	conn, err = grpc.NewClient(
 		fmt.Sprintf("127.0.0.1:%d", port),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -220,9 +316,9 @@ func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClie
 	return idb.NewCompanionServiceClient(conn), stop, nil
 }
 
-// readPort reads the startup line from the companion, which formats as JSON
-// (for example: {"grpc_swift_port":10882,"grpc_port":10882}). It then
-// continues to drain the pipe in the background.
+// readPort reads the startup line from the companion, which is JSON (for
+// example: {"grpc_swift_port":10882,"grpc_port":10882}). It then keeps
+// draining the pipe in the background.
 func readPort(ctx context.Context, stdout io.Reader) (int, error) {
 	type startup struct {
 		GRPCPort int `json:"grpc_port"`
@@ -268,144 +364,106 @@ func readPort(ctx context.Context, stdout io.Reader) (int, error) {
 	}
 }
 
-func describe(ctx context.Context, client idb.CompanionServiceClient) error {
-	response, err := client.Describe(ctx, &idb.TargetDescriptionRequest{})
-	if err != nil {
-		return fmt.Errorf("describe: %w", err)
+// Shared flag and argument helpers.
+
+// newFlagSet returns a flag set for one command. The usage line names the
+// command and its positional arguments.
+func newFlagSet(name, args string) *flag.FlagSet {
+	f := flag.NewFlagSet(name, flag.ExitOnError)
+	f.Usage = func() {
+		fmt.Fprintf(f.Output(), "usage: idb [-udid UDID] %s [flags] %s\n", name, args)
+		f.PrintDefaults()
 	}
-	d := response.GetTargetDescription()
-	screen := d.GetScreenDimensions()
-	fmt.Printf("%s  %s  %s  %s\n", d.GetUdid(), d.GetName(), d.GetOsVersion(), d.GetState())
-	fmt.Printf("screen %dx%d points, %dx%d pixels\n",
-		screen.GetWidthPoints(), screen.GetHeightPoints(), screen.GetWidth(), screen.GetHeight())
+	return f
+}
+
+// stringList is a repeatable string flag.
+type stringList []string
+
+func (l *stringList) String() string { return strings.Join(*l, ",") }
+
+func (l *stringList) Set(s string) error {
+	*l = append(*l, s)
 	return nil
 }
 
-// accessibility prints the whole-screen accessibility tree, as the JSON the
-// companion provides.
-//
-// The request sets only the format field; the caller does any filtering.
-// The vendored proto and the pinned companion come from the same upstream
-// tag, so the companion honours every filter field in the request (marker,
-// match_key, depth, and keys). A proto3 server ignores fields it does not
-// know. If the proto were pinned ahead of the binary, a newer filter would
-// silently return the whole tree instead of failing.
-func accessibility(ctx context.Context, client idb.CompanionServiceClient) error {
-	response, err := client.AccessibilityInfo(ctx, &idb.AccessibilityInfoRequest{
-		Format: idb.AccessibilityInfoRequest_NESTED,
-	})
-	if err != nil {
-		return fmt.Errorf("accessibility info: %w", err)
-	}
-	fmt.Println(response.GetJson())
-	return nil
-}
-
-func send(ctx context.Context, client idb.CompanionServiceClient, events []*idb.HIDEvent) error {
-	stream, err := client.Hid(ctx)
-	if err != nil {
-		return fmt.Errorf("hid: %w", err)
-	}
-	for _, event := range events {
-		if err := stream.Send(event); err != nil {
-			return fmt.Errorf("send hid event: %w", err)
-		}
-	}
-	if _, err := stream.CloseAndRecv(); err != nil {
-		return fmt.Errorf("hid: %w", err)
+// wantArgs returns an error unless the positional argument count is n.
+func wantArgs(f *flag.FlagSet, n int) error {
+	if f.NArg() != n {
+		return fmt.Errorf("%s wants %d argument(s), got %d", f.Name(), n, f.NArg())
 	}
 	return nil
 }
 
-func touchAction(x, y float64) *idb.HIDEvent_HIDPressAction {
-	return &idb.HIDEvent_HIDPressAction{
-		Action: &idb.HIDEvent_HIDPressAction_Touch{
-			Touch: &idb.HIDEvent_HIDTouch{Point: &idb.Point{X: x, Y: y}},
-		},
+// wantAtLeast returns an error unless there are at least n positional
+// arguments.
+func wantAtLeast(f *flag.FlagSet, n int) error {
+	if f.NArg() < n {
+		return fmt.Errorf("%s wants at least %d argument(s), got %d", f.Name(), n, f.NArg())
 	}
+	return nil
 }
 
-func keyAction(code uint64) *idb.HIDEvent_HIDPressAction {
-	return &idb.HIDEvent_HIDPressAction{
-		Action: &idb.HIDEvent_HIDPressAction_Key{
-			Key: &idb.HIDEvent_HIDKey{Keycode: code},
-		},
+func parseFloat(name, s string) (float64, error) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
 	}
+	return v, nil
 }
 
-// press returns the down and up HID events for a single action.
-func press(action *idb.HIDEvent_HIDPressAction) []*idb.HIDEvent {
-	event := func(direction idb.HIDEvent_HIDDirection) *idb.HIDEvent {
-		return &idb.HIDEvent{Event: &idb.HIDEvent_Press{
-			Press: &idb.HIDEvent_HIDPress{Action: action, Direction: direction},
-		}}
+func parsePoint(xs, ys string) (*idb.Point, error) {
+	x, err := parseFloat("x", xs)
+	if err != nil {
+		return nil, err
 	}
-	return []*idb.HIDEvent{event(idb.HIDEvent_DOWN), event(idb.HIDEvent_UP)}
+	y, err := parseFloat("y", ys)
+	if err != nil {
+		return nil, err
+	}
+	return &idb.Point{X: x, Y: y}, nil
 }
 
-func tap(x, y float64) []*idb.HIDEvent {
-	return press(touchAction(x, y))
-}
-
-// typing returns the sequence of HID key events required to type string s.
-func typing(s string) ([]*idb.HIDEvent, error) {
-	var events []*idb.HIDEvent
-	for _, r := range s {
-		code, shifted, ok := usage(r)
+// environment parses repeated KEY=VALUE flags into a map.
+func environment(pairs []string) (map[string]string, error) {
+	env := make(map[string]string, len(pairs))
+	for _, pair := range pairs {
+		key, value, ok := strings.Cut(pair, "=")
 		if !ok {
-			return nil, fmt.Errorf("cannot type %q: no HID usage code for it", r)
+			return nil, fmt.Errorf("-env %q: want KEY=VALUE", pair)
 		}
-		key := press(keyAction(code))
-		if !shifted {
-			events = append(events, key...)
-			continue
-		}
-		// Shift stays held around the character key. Sent as its own
-		// keystroke, it reaches the simulator as an action separate from
-		// the letter.
-		down, up := press(keyAction(usageLeftShift))[0], press(keyAction(usageLeftShift))[1]
-		events = append(events, down)
-		events = append(events, key...)
-		events = append(events, up)
+		env[key] = value
 	}
-	return events, nil
+	return env, nil
 }
 
-const usageLeftShift = 225
-
-// unshifted maps a standard character to its USB HID keyboard usage code.
-var unshifted = map[rune]uint64{
-	'a': 4, 'b': 5, 'c': 6, 'd': 7, 'e': 8, 'f': 9, 'g': 10, 'h': 11, 'i': 12,
-	'j': 13, 'k': 14, 'l': 15, 'm': 16, 'n': 17, 'o': 18, 'p': 19, 'q': 20,
-	'r': 21, 's': 22, 't': 23, 'u': 24, 'v': 25, 'w': 26, 'x': 27, 'y': 28,
-	'z': 29,
-	'1': 30, '2': 31, '3': 32, '4': 33, '5': 34, '6': 35, '7': 36, '8': 37,
-	'9': 38, '0': 39,
-	'\n': 40, '\t': 43, ' ': 44,
-	'-': 45, '=': 46, '[': 47, ']': 48, '\\': 49, ';': 51, '\'': 52, '`': 53,
-	',': 54, '.': 55, '/': 56,
+// enumValue maps a flag spelling like "side-button" onto a proto enum
+// value, given the enum's generated name-to-value table. Spellings are
+// case-insensitive and accept "-" for "_".
+func enumValue(flagName, spelling string, table map[string]int32) (int32, error) {
+	key := strings.ToUpper(strings.ReplaceAll(spelling, "-", "_"))
+	if v, ok := table[key]; ok {
+		return v, nil
+	}
+	names := make([]string, 0, len(table))
+	for name := range table {
+		names = append(names, strings.ToLower(strings.ReplaceAll(name, "_", "-")))
+	}
+	return 0, fmt.Errorf("%s %q: want one of %s", flagName, spelling, strings.Join(sorted(names), ", "))
 }
 
-// shifted maps a shifted character (like '!') to the base character (like '1')
-// that produces it when shift is held.
-var shifted = map[rune]rune{
-	'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
-	'*': '8', '(': '9', ')': '0',
-	'_': '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': '\'',
-	'~': '`', '<': ',', '>': '.', '?': '/',
+func sorted(s []string) []string {
+	sort.Strings(s)
+	return s
 }
 
-// usage returns the HID usage code for the rune r, whether the shift key must
-// be held, and whether a code exists for r at all.
-func usage(r rune) (code uint64, withShift bool, ok bool) {
-	if code, ok := unshifted[r]; ok {
-		return code, false, true
+// absolute returns the absolute form of a host path. The companion runs on
+// this host, so it resolves paths itself, but it does so from its own
+// working directory rather than the caller's.
+func absolute(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
 	}
-	if r >= 'A' && r <= 'Z' {
-		return unshifted[r-'A'+'a'], true, true
-	}
-	if base, ok := shifted[r]; ok {
-		return unshifted[base], true, true
-	}
-	return 0, false, false
+	return abs, nil
 }

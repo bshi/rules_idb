@@ -1,8 +1,9 @@
 # rules_idb
 
 `rules_idb` is a Bazel module that automates the iOS simulator. It lets you
-tap, type, and read the accessibility tree. You can use this to test changes to
-an iOS app in a real simulator without a person at the keyboard.
+tap, swipe, type, read the accessibility tree, launch apps, and take
+screenshots. You can use this to test changes to an iOS app in a real
+simulator without a person at the keyboard.
 
 `xcrun simctl` installs, launches, and screenshots a simulator, but it cannot
 touch the screen.
@@ -49,51 +50,135 @@ dependency graph.
 
 ### Usage
 
-Run the `idb` command through Bazel to control a simulator. `UDID` is the
-simulator's unique device identifier, which `list` prints for every simulator
-on the host. Here are the available commands:
+Run the `idb` command through Bazel to control a simulator:
+
+```
+bazel run @rules_idb//:idb -- [flags] COMMAND [command flags] [arguments]
+```
+
+Run it with no arguments to print every command. Every command accepts `-h`
+and prints its own flags. Put flags before positional arguments: the Go flag
+parser stops at the first argument that does not start with `-`, so
+`swipe -duration 0.3 200 600 200 200` works and
+`swipe 200 600 200 200 -duration 0.3` fails.
+
+The global flags go before the command name:
+
+- `-udid`: Which simulator to drive. The default, `booted`, picks the single
+  booted simulator and fails if none or several are booted. `only` picks the
+  single simulator of any state, which fails on a Mac with more than one
+  simulator installed. `list` prints the UDID of every simulator on the host.
+- `-timeout`: The deadline for the whole command. The default is 60 seconds.
+  Streaming commands run until it passes.
+- `-log-level`: How much the companion logs to stderr, `info` or `debug`.
+- `-only`: Which target kinds the companion considers. The default,
+  `simulator`, skips the device frameworks and the five-second wait for a
+  device to appear.
+
+The most common commands:
 
 ```
 bazel run @rules_idb//:idb -- list
-bazel run @rules_idb//:idb -- -udid UDID describe
-bazel run @rules_idb//:idb -- -udid UDID ax
-bazel run @rules_idb//:idb -- -udid UDID tap 201 402
-bazel run @rules_idb//:idb -- -udid UDID text alice@example.test
-bazel run @rules_idb//:idb -- -udid UDID key 40
+bazel run @rules_idb//:idb -- describe
+bazel run @rules_idb//:idb -- launch com.apple.Preferences
+bazel run @rules_idb//:idb -- ax
+bazel run @rules_idb//:idb -- tap General
+bazel run @rules_idb//:idb -- tap 201 406
+bazel run @rules_idb//:idb -- swipe 200 600 200 200
+bazel run @rules_idb//:idb -- text alice@example.test
+bazel run @rules_idb//:idb -- key 40
+bazel run @rules_idb//:idb -- screenshot out.png
+bazel run @rules_idb//:idb -- button home
 ```
 
+The commands fall into six groups.
+
+**Touch and keyboard.** `tap`, `multi-tap`, `swipe`, `button`, `key`,
+`key-sequence`, `text`, `pinch`, `rotate`, `shake`, and `remote`.
+
+- `tap`: Takes a point or a marker. With a point, it sends a touch;
+  `-duration` holds the touch for a long press. With a marker, it asks the
+  accessibility API to find the element whose label contains the marker,
+  scroll it into view, and press it. `-expected-value` refuses to tap unless
+  the element's value matches.
 - `key`: Takes a USB HID (human interface device) usage code. For example,
-  `40` is the Return key.
+  `40` is the Return key. `-shift`, `-control`, `-option`, `-command`, and
+  `-tab` hold a modifier around the press.
 - `text`: Types a string. It automatically holds the shift key for characters
   that need it.
+- `button`: Presses `home`, `lock`, `siri`, `side-button`, or `apple-pay`.
+
+**Accessibility.** `ax`, `scroll`, and `set-value`. See "Finding elements on
+screen" below.
+
+**Target and apps.** `describe`, `screenshot`, `focus`, `open-url`, `launch`,
+`terminate`, `list-apps`, `install`, `uninstall`, `approve`, `revoke`,
+`set-location`, `notification`, `memory-warning`, `add-media`,
+`set-preference`, `get-preference`, `list-locales`, and
+`hardware-keyboard`.
+
+- `launch`: Fails if the app is already running, unless you pass
+  `-foreground-if-running`. With `-wait`, it streams the app's output until
+  the deadline or Ctrl-C, then terminates the app.
+- `approve` and `revoke`: Take a bundle ID and one or more of `photos`,
+  `camera`, `contacts`, `url`, `location`, `notification`, and `microphone`.
+
+**Streams.** `log`, `record`, `video-stream`, and `tail`. These run until the
+`-timeout` deadline passes or you press Ctrl-C. Set `-timeout` to the length
+you want.
+
+**Files on the target.** `ls`, `mkdir`, `mv`, `rm`, `pull`, and `push`. Each
+takes `-container` and `-bundle-id`. The default container is `root`, the
+simulator's whole file system, or `application` when you pass `-bundle-id`.
+`pull` takes a host directory as its destination and keeps the file's name.
+
+**Crash logs and XCTest.** `crash-list`, `crash-show`, and `xctest-list`.
+
+### Known limits
+
+`LIMITATIONS.md` lists what does not work and why. The short version: the
+pinned companion crashes on `install`, `add-media`, `push`, `record`,
+`video-stream`, `tail`, and `launch -wait`, and this tool does not wrap the
+companion's debugger, REPL, and profiler sessions.
 
 ### Finding elements on screen
 
 To make your test scripts survive layout changes, do not hardcode tap
-coordinates. Instead, use the `ax` command to find controls by name.
+coordinates. Instead, find controls by name.
 
-The `ax` command prints the companion's accessibility JSON. This is the whole
-accessibility tree. Every element carries a `frame`, which gives its position
-and size, and a `children` list, which nests the tree.
+The simplest way is `tap MARKER`. The companion finds the element whose
+`AXLabel` contains the marker, scrolls it into view, and presses it. Pass
+`-match-key AXUniqueId` to match the accessibility identifier instead, and
+`-depth` to search deeper than ten levels.
 
-Example output:
+To read the tree yourself, use `ax`. With no arguments, it prints the whole
+screen. Every element carries a `frame`, which gives its position and size,
+and a `children` list, which nests the tree. With a marker, it prints only
+the matching element. With `X Y`, it prints the element at that point.
+
+Example output for `ax General` in the Settings app:
 
 ```json
-[{"AXLabel":"Settings","type":"Application","frame":{"x":0,"y":0,"width":402,"height":874},
-  "children":[{"AXLabel":"General","type":"Button",
-               "frame":{"x":16,"y":380.33,"width":370,"height":52},"children":[]}]}]
+{"elements":{"AXLabel":"General","AXUniqueId":"com.apple.settings.general","type":"Button",
+  "frame":{"x":16,"y":380.33,"width":370,"height":52},"children":[]}}
 ```
 
-Instead of tapping a measured coordinate, your test taps the centre of the
-control's frame. To tap the "General" button in this example, you tap its
-centre: `tap 201 406`.
+To tap the element from its frame instead, tap its centre: `tap 201 406`.
+
+Three flags shape the read. `-format complete` wraps the tree in a document
+that also names the backend that served it, the screen bounds, whether the
+tree was truncated, and any modal that blocks the app. `-key` limits each
+element to the keys you name. `-api` chooses the backend.
+
+`scroll` and `set-value` take the same targets as `tap`: a point, a marker,
+or, for `scroll`, nothing, which means the frontmost app.
 
 The `idb` command prints the JSON exactly as the companion returns it. You can
 parse it with `jq` or with the script that drives your test.
 
-**Note on units:** The `tap`, `ax`, and `describe` commands use **points**.
-Screenshots use pixels, which are three times larger than points on these
-devices.
+**Note on units:** The `tap`, `swipe`, `ax`, and `describe` commands use
+**points**. Screenshots use pixels, which are three times larger than points
+on these devices.
 
 ## For maintainers
 
@@ -103,9 +188,14 @@ This section explains how the module works for people who maintain it.
 
 - **`extensions.bzl`**: Fetches the pinned `idb_companion` binary and explains
   the pin.
-- **`cmd/idb`**: The command-line tool. It starts, drives, and stops the
-  companion.
+- **`cmd/idb`**: The command-line tool. `main.go` starts and stops the
+  companion and dispatches commands. `hid.go`, `ax.go`, `app.go`,
+  `stream.go`, `files.go`, and `diagnostics.go` each hold one command group.
+  `hid_test.go` checks the event sequences the touch and keyboard commands
+  build.
 - **`idb`**: The vendored protobuf contract and the generated Go bindings.
+- **`LIMITATIONS.md`**: Bugs in the pinned companion, limits of the tool,
+  and gaps relative to upstream.
 
 ### Architecture
 
@@ -120,6 +210,12 @@ For every command except `list`, the `idb` command does four things:
 Nothing stays running between commands. `list` is the exception: the companion
 answers it directly and exits, so no server starts.
 
+Streaming commands add a step. They open their stream on a context that the
+deadline does not cancel, wait for the deadline or Ctrl-C, send the stream's
+stop message, and wait up to 30 seconds for the companion to finish. A
+recording needs that time to close its file. Ctrl-C ends the command context,
+so the first press stops cleanly and a second press kills the process.
+
 The client uses standard `grpc-go`. The bindings come from `rules_go`'s
 standard `go_grpc_library`. This module does not define a protoc compiler and
 does not pin a plugin.
@@ -129,6 +225,10 @@ port of 10882. If we used a fixed port, two commands run one after another
 would race. The second command binds before the first has released the port,
 and fails with `EADDRINUSE`. By using port 0, the operating system assigns a
 free port, and the companion reports which port it received.
+
+**Why we pass `--only simulator`:** Without it, the companion also loads the
+device frameworks and waits up to five seconds for a device to appear before
+it resolves `booted` or `only`. Pass `-only ""` to drive a physical device.
 
 ### Versions and pinning
 
@@ -153,6 +253,8 @@ macOS 15, Xcode 26, and Apple Silicon.
 2. Re-vendor the proto from the same tag. See "Updating the proto".
 3. Run the commands under "Common tasks".
 4. Drive a booted simulator with `list`, `describe`, `ax`, and `tap`.
+5. Try `record` and `push`. If they stop crashing the companion, remove the
+   entry in `LIMITATIONS.md` and the notes in the command summaries.
 
 **Updating the proto:** The vendored `idb.proto` is a byte-for-byte copy of
 `proto/idb.proto` at the pinned tag. Copy the file from the new tag, then
@@ -164,11 +266,16 @@ If you pin the proto ahead of the binary, a client can send a field that the
 server accepts but ignores. The request then appears to succeed but does
 something else.
 
-The `ax` command guards against this. It sets only the `format` field and
-leaves filtering to the caller. The pinned binary honours the request's filter
-fields (`marker`, `match_key`, `depth`, and `keys`) today. Before you send a
-new field, read upstream's history and confirm the field is older than the
-pinned companion.
+Every command sends only fields the pinned binary knows. The `ax` filter
+fields (`marker`, `match_key`, `depth`, `keys`, `backend`, `profile`, and
+`collect_frame_coverage`) and the `COMPLETE` format all predate v1.5.0.b3.
+Before you send a new field, read upstream's history and confirm the field is
+older than the pinned companion.
+
+**The command set:** The commands mirror the upstream Python client's
+`idb` CLI at the pinned tag. When you add one, read the companion's method
+handler first. Handlers that read more than one request frame crash the
+pinned companion; see `LIMITATIONS.md`.
 
 ### Common tasks
 
@@ -176,6 +283,7 @@ Run these commands when working on the module:
 
 ```
 bazel build //...
+bazel test //...
 bazel run //:gazelle
 bazel run @rules_go//go -- mod tidy
 bazel mod tidy
