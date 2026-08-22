@@ -1,10 +1,10 @@
-# Hermetic, reproducible builds.
+# Ensure builds are hermetic and reproducible.
 common --enable_platform_specific_config
 
-# Fail fast on missing BUILD deps so Gazelle stays authoritative.
+# Fail fast on missing BUILD dependencies to keep Gazelle authoritative.
 build --incompatible_disallow_empty_glob
 
-# Keep test output useful.
+# Keep test output concise and useful.
 test --test_output=errors
 
 try-import %workspace%/.bazelrc.local

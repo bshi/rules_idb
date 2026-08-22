@@ -4,8 +4,9 @@ load("@gazelle//:def.bzl", "gazelle")
 
 gazelle(name = "gazelle")
 
-# `bazel run @rules_idb//:idb -- …` rather than `@rules_idb//cmd/idb`. The
-# command is the whole point of the module, so it answers to the module name.
+# This alias provides `bazel run @rules_idb//:idb -- …` rather than
+# `@rules_idb//cmd/idb`. The command is the main purpose of the module, so it
+# uses the module's name.
 alias(
     name = "idb",
     actual = "//cmd/idb",

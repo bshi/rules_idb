@@ -1,9 +1,9 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
-# Simulator automation. See main.go and //README.md.
+# Simulator automation. See main.go and the README at the repository root.
 #
-# The companion loads Xcode's private frameworks, so this is macOS-with-Xcode
-# only.
+# This target is for macOS with Xcode only, because the companion loads
+# Xcode's private frameworks.
 
 go_library(
     name = "idb_lib",
@@ -20,8 +20,8 @@ go_library(
 
 go_binary(
     name = "idb",
-    data = ["@idb_companion//:companion"],  # keep: found through the runfiles
+    data = ["@idb_companion//:companion"],  # keep: main.go finds this via runfiles
     embed = [":idb_lib"],
-    target_compatible_with = ["@platforms//os:macos"],  # keep: needs Xcode's private frameworks
+    target_compatible_with = ["@platforms//os:macos"],  # keep: requires Xcode's private frameworks
     visibility = ["//visibility:public"],
 )

@@ -1,7 +1,7 @@
-"""rules_idb: drive an iOS simulator from Bazel.
+"""rules_idb: Automate an iOS simulator from Bazel.
 
-`bazel run @rules_idb//:idb -- …` taps, types and reads the accessibility tree
-of a running simulator. See README.md.
+The command `bazel run @rules_idb//:idb -- …` taps, types, and reads the
+accessibility tree of a running iOS simulator. See README.md for details.
 """
 
 module(
@@ -21,9 +21,9 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
 use_repo(go_deps, "org_golang_google_grpc")
 
-# The pinned idb_companion binary (//:extensions.bzl). This module declares the
-# extension, so a module that depends on rules_idb gets @idb_companion through
-# the dependency graph and wires nothing itself. macOS only; the extension
-# fetches nothing elsewhere.
+# The pinned idb_companion binary (//:extensions.bzl). Because this module
+# declares the extension, any module depending on rules_idb receives
+# @idb_companion through the dependency graph. The user wires nothing manually.
+# The extension fetches the binary only on macOS; it does nothing elsewhere.
 idb_companion = use_extension("//:extensions.bzl", "idb_companion")
 use_repo(idb_companion, "idb_companion")

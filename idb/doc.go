@@ -1,6 +1,7 @@
-// Package idb is the Go binding for the idb_companion gRPC API.
+// Package idb provides the Go bindings for the idb_companion gRPC API.
 //
-// The code is generated at build time by //idb:idb_go_proto from idb.proto and
-// is not checked in, so this file is all that plain `go` tooling sees in this
-// directory. Build with Bazel.
+// Bazel generates the Go code at build time with the //idb:idb target, from
+// the idb.proto in this directory. The generated code is not checked into
+// version control, so standard go tooling sees only this one file here.
+// Build this package with Bazel.
 package idb

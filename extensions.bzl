@@ -1,39 +1,42 @@
 """Hermetic fetch of idb_companion, the simulator automation server.
 
-Downloads the pinned release and exposes it as `@idb_companion//:companion`,
-which //cmd/idb spawns. No system install and no Homebrew tap; the checksum
-makes the fetch reproducible.
+This extension downloads the pinned release and exposes it as
+`@idb_companion//:companion`, which //cmd/idb spawns. This avoids a system
+install and a Homebrew tap. The checksum ensures the fetch is reproducible.
 
-`brew install facebook/fb/idb-companion` is this same archive and this same
-checksum, so nothing is lost by fetching it here.
+The archive and checksum match `brew install facebook/fb/idb-companion`, so
+fetching it here loses nothing.
 
-Two facts about the pin deserve a reader's attention.
+Note two details about the pinned binary:
 
 **v1.1.8 is four years old and is still the current binary.** It is the last
-release upstream cut with an artifact; the project itself is active, and anyone
-wanting newer builds from source against a full Xcode. The binary loads Xcode's
-private frameworks, so age is a real risk rather than a theoretical one, and
-the pin is verified rather than assumed: `bazel run @rules_idb//:idb -- list`
-enumerates the host's simulators, and `describe` reports the screen geometry.
-Both were confirmed against Xcode 26.
+upstream release that includes a built artifact. The project remains active,
+but you must build from source against a full Xcode to get a newer version.
+The binary loads Xcode's private frameworks, making its age a practical risk.
+Therefore, we verify the pin rather than assuming it works:
+`bazel run @rules_idb//:idb -- list` successfully enumerates the host's
+simulators, and `describe` reports the screen geometry. We confirmed both
+commands against Xcode 26.
 
 **No codesign step runs here.** The Homebrew formula re-signs the dSYM shims
-after install because it relocates them into the Cellar. Bazel extracts the
-archive as shipped, the binary finds its frameworks through the
-`@executable_path/../Frameworks` rpath, and the signatures stay valid. Adding a
-`codesign` call would put the host toolchain back in the path for no gain.
+after installation because it moves them into the Cellar. Bazel extracts the
+archive exactly as shipped. The binary finds its frameworks using the
+`@executable_path/../Frameworks` rpath, so the original signatures remain
+valid. Adding a `codesign` call would unnecessarily require the host
+toolchain in the path.
 """
 
 _VERSION = "1.1.8"
 
-# One universal (arm64 + x86_64) archive, so there is no per-platform table.
-# macOS is the only host that can run it at all.
+# We use one universal (arm64 + x86_64) archive, so we do not need a
+# per-platform table. Only macOS hosts can run this binary.
 _SHA256 = "3b72cc6a9a5b1a22a188205a84090d3a294347a846180efd755cf1a3c848e3e7"
 
 _BUILD = """\
-# The companion and the frameworks it loads. They travel together: the binary
-# resolves them through @executable_path/../Frameworks, so a target that takes
-# only bin/idb_companion gets a binary that cannot start.
+# The companion binary and the frameworks it loads. They must travel together
+# because the binary resolves frameworks using @executable_path/../Frameworks.
+# A target that takes only bin/idb_companion will produce a binary that
+# cannot start.
 filegroup(
     name = "companion",
     srcs = ["bin/idb_companion"] + glob(["Frameworks/**"], allow_empty = False),
@@ -43,8 +46,8 @@ filegroup(
 
 def _idb_companion_repo_impl(rctx):
     if not rctx.os.name.lower().startswith("mac"):
-        # Not a failure: //cmd/idb marks itself incompatible off macOS. Fetching
-        # must still analyze.
+        # This is not a failure. //cmd/idb marks itself incompatible on
+        # non-macOS systems, but the fetch step must still complete analysis.
         rctx.file("BUILD.bazel", 'filegroup(name = "companion", visibility = ["//visibility:public"])\n')
         return
 

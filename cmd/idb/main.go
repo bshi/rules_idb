@@ -1,11 +1,14 @@
-// Command idb drives an iOS simulator: taps, typing, and the accessibility
-// tree. It exists so a change to an iOS app can be checked in a real simulator
-// without a person at the keyboard, and without granting anything the
-// Accessibility permission that AppleScript keystroke injection needs.
+// Command idb automates an iOS simulator by providing taps, typing, and
+// access to the accessibility tree. It allows automated tests to check
+// changes in a real simulator without human interaction. Unlike AppleScript
+// keystroke injection, this approach does not require macOS Accessibility
+// permissions.
 //
-// The work is done by idb_companion, a server //:extensions.bzl pins by digest.
-// This command starts one for the target, reads the port it prints, speaks its
-// gRPC API, and stops it again. Nothing stays running between invocations.
+// The idb_companion server performs the actual work. The //:extensions.bzl
+// file pins this server by its digest. This command starts a companion
+// server for the target simulator, reads the port the server prints,
+// communicates via its gRPC API, and then stops the server. No background
+// processes remain running between command invocations.
 //
 //	bazel run @rules_idb//:idb -- list
 //	bazel run @rules_idb//:idb -- -udid UDID tap 200 640
@@ -13,9 +16,10 @@
 //	bazel run @rules_idb//:idb -- -udid UDID key 40          # Return
 //	bazel run @rules_idb//:idb -- -udid UDID ax
 //
-// The accessibility tree is how a caller finds a control rather than guessing
-// at coordinates: `ax` prints each element with its frame, and a tap at the
-// centre of that frame hits it whatever the screen size.
+// The `ax` command prints the accessibility tree, which helps callers find
+// controls reliably instead of guessing coordinates. It outputs each element
+// with its frame. Tapping the centre of that frame ensures a hit, regardless
+// of the screen size.
 package main
 
 import (
@@ -39,9 +43,10 @@ import (
 	"github.com/bshi/rules_idb/idb"
 )
 
-// companionRunfile is where Bazel puts the pinned binary. The frameworks it
-// loads sit beside it, reached through an @executable_path/../Frameworks rpath,
-// so the whole tree has to be in the runfiles and not just this one file.
+// companionRunfile specifies where Bazel places the pinned binary. The
+// binary loads frameworks that sit beside it using an
+// @executable_path/../Frameworks rpath. Therefore, the entire directory tree
+// must be present in the runfiles, not just this single executable file.
 const companionRunfile = "idb_companion/bin/idb_companion"
 
 func main() {
@@ -74,9 +79,9 @@ func run(ctx context.Context, udid, command string, args []string) error {
 	// list needs no server: the companion answers it and exits.
 	if command == "list" {
 		list := exec.CommandContext(ctx, companion, "--list", "1")
-		// Forward stderr. The companion explains itself there when it cannot
-		// reach CoreSimulator, and swallowing it leaves "exit status 1" as the
-		// whole diagnosis.
+		// Forward stderr. The companion writes there when it cannot reach
+		// CoreSimulator, and hiding that output leaves "exit status 1" as
+		// the whole diagnosis.
 		list.Stderr = os.Stderr
 		out, err := list.Output()
 		if err != nil {
@@ -137,8 +142,9 @@ func run(ctx context.Context, udid, command string, args []string) error {
 	}
 }
 
-// companionPath returns the pinned idb_companion, from the runfiles or from
-// IDB_COMPANION when the caller runs this outside Bazel.
+// companionPath returns the path to the pinned idb_companion binary. It uses
+// the IDB_COMPANION environment variable if the caller runs this outside
+// Bazel; otherwise, it finds the binary in the runfiles.
 func companionPath() (string, error) {
 	if path := os.Getenv("IDB_COMPANION"); path != "" {
 		return path, nil
@@ -150,21 +156,24 @@ func companionPath() (string, error) {
 	return path, nil
 }
 
-// dial starts a companion for udid and returns a client for it. The returned
-// function stops the companion.
+// dial starts an idb_companion server for the specified udid and returns a
+// gRPC client connected to it. The returned function stops the server.
 func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClient, func(), error) {
-	// Port 0, not the companion's default of 10882. Every invocation starts a
-	// server, so a fixed port makes two commands in a row race: the second
-	// binds before the first has released, and fails with EADDRINUSE. The
-	// companion reports the port it got, which is the only port anyone needs.
+	// The port is 0, not the companion's default of 10882. Every invocation
+	// starts a new server, so a fixed port creates a race: a second command
+	// binds before the first has released the port, and fails with
+	// EADDRINUSE. Port 0 makes the OS assign a free port, and the companion
+	// reports the one it got.
 	cmd := exec.Command(companion, "--udid", udid, "--grpc-port", "0")
-	// The companion is chatty on stderr and writes a line of JSON to stdout.
+	// The companion writes verbose logs to stderr and outputs a single JSON
+	// line to stdout.
 	cmd.Stderr = os.Stderr
 
-	// An os.Pipe rather than cmd.StdoutPipe: os/exec closes a StdoutPipe inside
-	// Wait, and the docs say it is wrong to call Wait while a read is still in
-	// flight. A timeout leaves exactly that reader blocked, so the pipe here is
-	// ours to close, and Wait never touches it.
+	// This is an os.Pipe, not cmd.StdoutPipe. The os/exec package closes a
+	// StdoutPipe inside Wait, but its documentation warns against calling
+	// Wait while a read is in progress. A command timeout leaves exactly
+	// that reader blocked. A separate os.Pipe closes on this code's terms,
+	// and Wait never touches it.
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, nil, fmt.Errorf("companion stdout: %w", err)
@@ -175,8 +184,8 @@ func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClie
 		writer.Close()
 		return nil, nil, fmt.Errorf("start companion: %w", err)
 	}
-	// The child holds the only write end now, so the read end reports EOF when
-	// the companion exits.
+	// The child process now holds the only write end of the pipe. As a result,
+	// the read end will report EOF when the companion exits.
 	writer.Close()
 
 	var conn *grpc.ClientConn
@@ -197,7 +206,7 @@ func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClie
 		return nil, nil, err
 	}
 
-	// The companion serves gRPC over cleartext HTTP/2.
+	// The companion server communicates using gRPC over cleartext HTTP/2.
 	conn, err = grpc.NewClient(
 		fmt.Sprintf("127.0.0.1:%d", port),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -209,8 +218,9 @@ func dial(ctx context.Context, companion, udid string) (idb.CompanionServiceClie
 	return idb.NewCompanionServiceClient(conn), stop, nil
 }
 
-// readPort reads the companion's startup line, which is JSON like
-// {"grpc_swift_port":10882,"grpc_port":10882}, and then keeps the pipe drained.
+// readPort reads the startup line from the companion, which formats as JSON
+// (for example: {"grpc_swift_port":10882,"grpc_port":10882}). It then
+// continues to drain the pipe in the background.
 func readPort(ctx context.Context, stdout io.Reader) (int, error) {
 	type startup struct {
 		GRPCPort int `json:"grpc_port"`
@@ -231,10 +241,11 @@ func readPort(ctx context.Context, stdout io.Reader) (int, error) {
 		}
 		lines <- strings.TrimSpace(line)
 
-		// Keep reading for the life of the command. The companion is expected
-		// to say nothing more on stdout, but a version that does would fill the
-		// pipe buffer and block inside write(2), and the command would hang
-		// until its deadline with nothing to explain why.
+		// Keep reading from stdout for the life of the command. The
+		// companion is expected to write nothing else. A future version
+		// that does would fill the pipe buffer and block inside write(2),
+		// and this command would hang until its timeout with nothing to
+		// explain why.
 		io.Copy(io.Discard, buffered)
 	}()
 
@@ -268,13 +279,14 @@ func describe(ctx context.Context, client idb.CompanionServiceClient) error {
 	return nil
 }
 
-// accessibility prints the whole-screen accessibility tree as the companion's
-// own JSON.
+// accessibility prints the whole-screen accessibility tree, as the JSON the
+// companion provides.
 //
-// The request carries only the format. The vendored proto also has marker,
-// match_key, depth and keys fields, but those postdate the pinned companion,
-// which ignores what it does not know: a filter set here would silently return
-// the whole tree instead. Filter in the caller.
+// The request sets only the format field. The vendored proto includes newer
+// fields (marker, match_key, depth, and keys) that did not exist when the
+// pinned companion was built. Because the companion ignores unknown fields,
+// setting those filters here would silently fail and return the entire tree
+// anyway. Therefore, the caller must perform any filtering.
 func accessibility(ctx context.Context, client idb.CompanionServiceClient) error {
 	response, err := client.AccessibilityInfo(ctx, &idb.AccessibilityInfoRequest{
 		Format: idb.AccessibilityInfoRequest_NESTED,
@@ -318,7 +330,7 @@ func keyAction(code uint64) *idb.HIDEvent_HIDPressAction {
 	}
 }
 
-// press returns the down and up events for one action.
+// press returns the down and up HID events for a single action.
 func press(action *idb.HIDEvent_HIDPressAction) []*idb.HIDEvent {
 	event := func(direction idb.HIDEvent_HIDDirection) *idb.HIDEvent {
 		return &idb.HIDEvent{Event: &idb.HIDEvent_Press{
@@ -332,7 +344,7 @@ func tap(x, y float64) []*idb.HIDEvent {
 	return press(touchAction(x, y))
 }
 
-// typing returns the key events that type s.
+// typing returns the sequence of HID key events required to type string s.
 func typing(s string) ([]*idb.HIDEvent, error) {
 	var events []*idb.HIDEvent
 	for _, r := range s {
@@ -345,8 +357,9 @@ func typing(s string) ([]*idb.HIDEvent, error) {
 			events = append(events, key...)
 			continue
 		}
-		// Hold shift around the key, rather than pressing it as its own
-		// keystroke, or the simulator sees shift and the letter apart.
+		// Shift stays held around the character key. Sent as its own
+		// keystroke, it reaches the simulator as an action separate from
+		// the letter.
 		down, up := press(keyAction(usageLeftShift))[0], press(keyAction(usageLeftShift))[1]
 		events = append(events, down)
 		events = append(events, key...)
@@ -357,7 +370,7 @@ func typing(s string) ([]*idb.HIDEvent, error) {
 
 const usageLeftShift = 225
 
-// unshifted maps a character to its USB HID keyboard usage code.
+// unshifted maps a standard character to its USB HID keyboard usage code.
 var unshifted = map[rune]uint64{
 	'a': 4, 'b': 5, 'c': 6, 'd': 7, 'e': 8, 'f': 9, 'g': 10, 'h': 11, 'i': 12,
 	'j': 13, 'k': 14, 'l': 15, 'm': 16, 'n': 17, 'o': 18, 'p': 19, 'q': 20,
@@ -370,7 +383,8 @@ var unshifted = map[rune]uint64{
 	',': 54, '.': 55, '/': 56,
 }
 
-// shifted maps a character to the unshifted character typed with shift held.
+// shifted maps a shifted character (like '!') to the base character (like '1')
+// that produces it when shift is held.
 var shifted = map[rune]rune{
 	'!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7',
 	'*': '8', '(': '9', ')': '0',
@@ -378,7 +392,8 @@ var shifted = map[rune]rune{
 	'~': '`', '<': ',', '>': '.', '?': '/',
 }
 
-// usage returns the HID usage code for r and whether shift must be held.
+// usage returns the HID usage code for the rune r, whether the shift key must
+// be held, and whether a code exists for r at all.
 func usage(r rune) (code uint64, withShift bool, ok bool) {
 	if code, ok := unshifted[r]; ok {
 		return code, false, true
