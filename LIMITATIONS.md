@@ -131,6 +131,15 @@ differ from the ones you typed.
 `ls` prints each entry's path and nothing else. The companion returns no
 size, kind, or modification time.
 
+### `call` sends unary requests only
+
+`call` refuses a method that takes or returns a stream, and names the
+command that wraps it. A streaming method needs more than one request
+frame, or a reader that runs until Ctrl-C, and `call` offers neither. The
+streaming methods with no command (`debugserver`, `dap`, `repl`,
+`instruments_run`, `xctrace_record`, `xctest_run`, `connect`) stay out of
+reach.
+
 ### `pull` writes into a directory
 
 `pull SOURCE DIRECTORY` copies the file into DIRECTORY under its own name,
@@ -139,8 +148,9 @@ way out. `pull tmp/a.txt out.txt` produces `out.txt/a.txt`.
 
 ### No test starts a companion
 
-The unit tests in `cmd/idb/hid_test.go` check the event sequences the touch
-and keyboard commands build. Nothing in `bazel test //...` starts a
+The unit tests in `cmd/idb` check the event sequences the touch and
+keyboard commands build and `call`'s method lookup and request parsing.
+Nothing in `bazel test //...` starts a
 companion or drives a simulator. A change to `dial`, to a request shape, or
 to the pin shows up only when you drive a booted simulator by hand.
 
@@ -175,13 +185,13 @@ ends.
 
 ### Commands left out because nothing verified them
 
-These upstream commands are not in this tool. Each was written and then
-removed, because nothing on the development host could run it against a
-simulator and confirm the result: `crash-delete`, `clear-keychain`,
-`contacts-update`, `contacts-clear`, `photos-clear`, `set-locale`,
-`xctest-list-tests`, and `xctest-run`. The proto carries their RPCs, so
-adding one back is a small change. Verify it against a booted simulator
-before you do.
+These upstream commands have no named command here: `crash-delete`,
+`clear-keychain`, `contacts-update`, `contacts-clear`, `photos-clear`,
+`set-locale`, `xctest-list-tests`, and `xctest-run`. All but `xctest-run`
+are unary, so `call` reaches them (`call crash_delete`, `call
+clear_keychain`, and so on). Nothing on the development host has run them
+against a simulator and confirmed the result. `xctest-run` streams and
+stays out of reach.
 
 `xcrun simctl` covers some of the same ground: `simctl privacy` for
 permissions, `simctl keychain` for the keychain, and `xcodebuild test` for

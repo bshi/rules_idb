@@ -18,13 +18,16 @@
 //	bazel run @rules_idb//:idb -- swipe 200 600 200 200
 //	bazel run @rules_idb//:idb -- ax
 //	bazel run @rules_idb//:idb -- screenshot out.png
+//	bazel run @rules_idb//:idb -- call describe
+//	bazel run @rules_idb//:idb -- call -raw image_data screenshot > out.png
 //
 // Run the command with no arguments to list every command. Each command
 // accepts -h and prints its own flags.
 //
 // The command set mirrors the upstream idb Python client at the pinned tag,
 // minus the sessions that must outlive a single command (debugserver, dap,
-// repl, instruments, and xctrace).
+// repl, instruments, and xctrace). Every unary method is also reachable
+// through call, which takes a textproto request.
 //
 // The pinned companion crashes on every client-streaming call that reads
 // more than one request frame: install, add-media, push, record,
@@ -91,7 +94,8 @@ type group struct {
 }
 
 // groups lists every command in the order the usage text prints them. The
-// list command is absent because it needs no server; run handles it first.
+// list and call commands are absent: list needs no server, and call needs
+// the connection rather than the typed client. run handles both first.
 var groups = []group{
 	{"Touch and keyboard", hidCommands},
 	{"Accessibility", axCommands},
@@ -140,7 +144,7 @@ func printUsage() {
 	flag.PrintDefaults()
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands (each accepts -h):")
-	width := 0
+	width := len("call " + callArgs)
 	for _, g := range groups {
 		for _, c := range g.commands {
 			if n := len(c.name + " " + c.args); n > width {
@@ -149,6 +153,7 @@ func printUsage() {
 		}
 	}
 	fmt.Fprintf(w, "  %-*s %s\n", width, "list", "print every simulator and device on this host")
+	fmt.Fprintf(w, "  %-*s %s\n", width, "call "+callArgs, callSummary)
 	for _, g := range groups {
 		fmt.Fprintf(w, "\n%s:\n", g.title)
 		for _, c := range g.commands {
@@ -189,27 +194,39 @@ func run(ctx context.Context, opts options, name string, args []string) error {
 		return nil
 	}
 
-	cmd, ok := lookup(name)
-	if !ok {
-		return fmt.Errorf("unknown command %q; run idb with no arguments for the list", name)
+	// A help request needs no companion. The command's flag set exits
+	// inside Parse on -h, before it touches the client, so a nil client is
+	// safe here. call with no arguments lists its methods from the proto
+	// descriptors, which needs no companion either.
+	var cmd command
+	if name == "call" {
+		if len(args) == 0 || wantsHelp(args) {
+			return runCall(ctx, nil, args)
+		}
+	} else {
+		var ok bool
+		cmd, ok = lookup(name)
+		if !ok {
+			return fmt.Errorf("unknown command %q; run idb with no arguments for the list", name)
+		}
+		if wantsHelp(args) {
+			return cmd.run(ctx, nil, args)
+		}
 	}
 	if opts.udid == "" {
 		return fmt.Errorf("%s needs -udid", name)
 	}
-	// A help request needs no companion. The command's flag set exits
-	// inside Parse on -h, before it touches the client, so a nil client is
-	// safe here.
-	if wantsHelp(args) {
-		return cmd.run(ctx, nil, args)
-	}
 
-	client, stop, err := dial(ctx, companion, opts)
+	conn, stop, err := dial(ctx, companion, opts)
 	if err != nil {
 		return err
 	}
 	defer stop()
 
-	return cmd.run(ctx, client, args)
+	if name == "call" {
+		return runCall(ctx, conn, args)
+	}
+	return cmd.run(ctx, idb.NewCompanionServiceClient(conn), args)
 }
 
 func wantsHelp(args []string) bool {
@@ -249,8 +266,8 @@ func companionPath() (string, error) {
 }
 
 // dial starts an idb_companion server for the target and returns a gRPC
-// client connected to it. The returned function stops the server.
-func dial(ctx context.Context, companion string, opts options) (idb.CompanionServiceClient, func(), error) {
+// connection to it. The returned function stops the server.
+func dial(ctx context.Context, companion string, opts options) (*grpc.ClientConn, func(), error) {
 	// The port is 0, not the companion's default of 10882. Every invocation
 	// starts a new server, so a fixed port creates a race: a second command
 	// binds before the first has released the port, and fails with
@@ -313,7 +330,7 @@ func dial(ctx context.Context, companion string, opts options) (idb.CompanionSer
 		stop()
 		return nil, nil, fmt.Errorf("connect to companion: %w", err)
 	}
-	return idb.NewCompanionServiceClient(conn), stop, nil
+	return conn, stop, nil
 }
 
 // readPort reads the startup line from the companion, which is JSON (for

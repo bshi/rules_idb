@@ -89,9 +89,11 @@ bazel run @rules_idb//:idb -- text alice@example.test
 bazel run @rules_idb//:idb -- key 40
 bazel run @rules_idb//:idb -- screenshot out.png
 bazel run @rules_idb//:idb -- button home
+bazel run @rules_idb//:idb -- call describe
+bazel run @rules_idb//:idb -- call -raw image_data screenshot > out.png
 ```
 
-The commands fall into six groups.
+The named commands fall into six groups. `call` reaches every unary method.
 
 **Touch and keyboard.** `tap`, `multi-tap`, `swipe`, `button`, `key`,
 `key-sequence`, `text`, `pinch`, `rotate`, `shake`, and `remote`.
@@ -133,6 +135,36 @@ simulator's whole file system, or `application` when you pass `-bundle-id`.
 `pull` takes a host directory as its destination and keeps the file's name.
 
 **Crash logs and XCTest.** `crash-list`, `crash-show`, and `xctest-list`.
+
+### Any other method: `call`
+
+`call METHOD [REQUEST]` sends one request to any method in `idb/idb.proto`
+that neither takes nor returns a stream, and prints the response as JSON.
+Use it for a method that has no named command, or for a request field that
+a named command has no flag for.
+
+- `METHOD` is the name the proto gives the method, such as `describe` or
+  `accessibility_info`. You may write `-` for `_`. Run `call` with no
+  arguments to list the methods with their request and response types.
+- `REQUEST` is the request message in textproto syntax. Spell enum values
+  the way the proto does, such as `format: JPEG`. Omit it for an empty
+  request, or pass `-` to read it from stdin.
+- `-raw FIELD` prints one bytes or string field of the response unencoded,
+  instead of the JSON. This is how you save a screenshot. Put `-raw` before
+  `METHOD`.
+
+```
+bazel run @rules_idb//:idb -- call describe
+bazel run @rules_idb//:idb -- call uninstall 'bundle_id: "com.example.app"'
+bazel run @rules_idb//:idb -- call approve 'bundle_id: "com.example.app" permissions: [PHOTOS, CAMERA]'
+bazel run @rules_idb//:idb -- call ls 'paths: "/" container { kind: ROOT }'
+bazel run @rules_idb//:idb -- call -raw image_data screenshot 'format: JPEG compression_quality: 0.5' > out.jpg
+```
+
+The JSON is the companion's whole response, so `call describe` shows every
+field the companion reports, and `call screenshot` without `-raw` shows the
+image's format and dimensions beside the base64 image data. A streaming
+method is refused with the name of the command that wraps it.
 
 ### Known limits
 
@@ -191,8 +223,9 @@ This section explains how the module works for people who maintain it.
 - **`cmd/idb`**: The command-line tool. `main.go` starts and stops the
   companion and dispatches commands. `hid.go`, `ax.go`, `app.go`,
   `stream.go`, `files.go`, and `diagnostics.go` each hold one command group.
-  `hid_test.go` checks the event sequences the touch and keyboard commands
-  build.
+  `call.go` sends a textproto request to any unary method. The `_test.go`
+  files check the event sequences the touch and keyboard commands build and
+  `call`'s method lookup and request parsing.
 - **`idb`**: The vendored protobuf contract and the generated Go bindings.
 - **`LIMITATIONS.md`**: Bugs in the pinned companion, limits of the tool,
   and gaps relative to upstream.
@@ -266,16 +299,15 @@ If you pin the proto ahead of the binary, a client can send a field that the
 server accepts but ignores. The request then appears to succeed but does
 something else.
 
-Every command sends only fields the pinned binary knows. The `ax` filter
-fields (`marker`, `match_key`, `depth`, `keys`, `backend`, `profile`, and
-`collect_frame_coverage`) and the `COMPLETE` format all predate v1.5.4.
-Before you send a new field, read upstream's history and confirm the field is
-older than the pinned companion.
+`call` can send any field in the vendored proto, so the proto must never be
+newer than the binary. With both at one tag, every field `call` can express
+is one the companion honours.
 
-**The command set:** The commands mirror the upstream Python client's
-`idb` CLI at the pinned tag. When you add one, read the companion's method
-handler first. Handlers that read more than one request frame crash the
-pinned companion; see `LIMITATIONS.md`.
+**The command set:** The named commands mirror the upstream Python client's
+`idb` CLI at the pinned tag. Before you add one, ask whether `call` already
+covers it. When you do add one, read the companion's method handler first.
+Handlers that read more than one request frame crash the pinned companion;
+see `LIMITATIONS.md`.
 
 ### Common tasks
 

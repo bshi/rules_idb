@@ -10,6 +10,7 @@ go_library(
     srcs = [
         "app.go",
         "ax.go",
+        "call.go",
         "diagnostics.go",
         "files.go",
         "hid.go",
@@ -22,6 +23,10 @@ go_library(
         "//idb",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//encoding/prototext",
+        "@org_golang_google_protobuf//reflect/protoreflect",
+        "@org_golang_google_protobuf//types/dynamicpb",
         "@rules_go//go/runfiles",
     ],
 )
@@ -36,7 +41,13 @@ go_binary(
 
 go_test(
     name = "idb_test",
-    srcs = ["hid_test.go"],
+    srcs = [
+        "call_test.go",
+        "hid_test.go",
+    ],
     embed = [":idb_lib"],
-    deps = ["//idb"],
+    deps = [
+        "//idb",
+        "@org_golang_google_protobuf//proto",
+    ],
 )
