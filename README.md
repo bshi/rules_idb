@@ -60,7 +60,8 @@ Run it with no arguments to print every command. Every command accepts `-h`
 and prints its own flags. Put flags before positional arguments: the Go flag
 parser stops at the first argument that does not start with `-`, so
 `swipe -duration 0.3 200 600 200 200` works and
-`swipe 200 600 200 200 -duration 0.3` fails.
+`swipe 200 600 200 200 -duration 0.3` fails. The same holds for
+`drag -duration 1 100 300 300 300` and `call -raw image_data screenshot`.
 
 The global flags go before the command name:
 
@@ -99,8 +100,9 @@ The named commands fall into five groups. `call` reaches everything else.
 - `tap`: Takes a point or a marker. With a point, it sends a touch;
   `-duration` holds the touch for a long press. With a marker, it asks the
   accessibility API to find the element whose label contains the marker,
-  scroll it into view, and press it. `-expected-value` refuses to tap unless
-  the element's value matches.
+  scroll it into view, and press it. `-ignore-case` matches the marker
+  regardless of case. `-expected-value` refuses to tap unless the element's
+  value matches.
 - `key`: Takes a USB HID (human interface device) usage code. For example,
   `40` is the Return key. `-shift`, `-control`, `-option`, `-command`, and
   `-tab` hold a modifier around the press.
@@ -108,8 +110,8 @@ The named commands fall into five groups. `call` reaches everything else.
   that need it.
 - `button`: Presses `home`, `lock`, `siri`, `side-button`, or `apple-pay`.
 
-**Accessibility.** `ax`, `scroll`, and `set-value`. See "Finding elements on
-screen" below.
+**Accessibility.** `ax`, `scroll`, `set-value`, and `drag`. See "Finding
+elements on screen" below.
 
 **Apps.** `launch`, `install`, and `add-media`.
 
@@ -199,8 +201,9 @@ coordinates. Instead, find controls by name.
 
 The simplest way is `tap MARKER`. The companion finds the element whose
 `AXLabel` contains the marker, scrolls it into view, and presses it. Pass
-`-match-key AXUniqueId` to match the accessibility identifier instead, and
-`-depth` to search deeper than ten levels.
+`-match-key AXUniqueId` to match the accessibility identifier instead,
+`-depth` to search deeper than ten levels, and `-ignore-case` to match
+regardless of case.
 
 To read the tree yourself, use `ax`. With no arguments, it prints the whole
 screen. Every element carries a `frame`, which gives its position and size,
@@ -221,15 +224,32 @@ that also names the backend that served it, the screen bounds, whether the
 tree was truncated, and any modal that blocks the app. `-key` limits each
 element to the keys you name. `-api` chooses the backend.
 
+To list every element whose label contains a string, or only the elements a
+user can act on, send the request through `call`, which reaches the fields
+`ax` has no flags for:
+
+```
+bazel run @rules_idb//:idb -- call accessibility_info 'format: NESTED match: "settings" ignore_case: true filter: FILTER_INTERACTABLE'
+```
+
 `scroll` and `set-value` take the same targets as `tap`: a point, a marker,
 or, for `scroll`, nothing, which means the frontmost app.
+
+`drag SOURCE DESTINATION` presses the source, moves to the destination, and
+releases. Each is a point or a marker: `drag 100 300 300 300`,
+`drag Photo Album`, or `drag Photo 300 600`. `-to-match-key` and `-to-depth`
+address the destination marker when it needs different settings from the
+source. `-press-duration`, `-duration`, `-release-duration`, and `-delta`
+shape the gesture; each defaults to the companion's own value.
 
 The `idb` command prints the JSON exactly as the companion returns it. You can
 parse it with `jq` or with the script that drives your test.
 
-**Note on units:** The `tap`, `swipe`, and `ax` commands use **points**, and
-`call describe` reports the screen in both. Screenshots use pixels, which are
-three times larger than points on these devices.
+**Note on units:** The `tap`, `swipe`, `drag`, and `ax` commands use
+**points**, and `call describe` reports the screen in both. Screenshots use
+pixels, which are three times larger than points on these devices. A
+screenshot request can take `unit: POINTS` so that its `crop` uses the same
+numbers as `tap`.
 
 ## For maintainers
 
@@ -242,9 +262,8 @@ This section explains how the module works for people who maintain it.
 - **`cmd/idb`**: The command-line tool. `main.go` starts and stops the
   companion and dispatches commands. `hid.go`, `ax.go`, `app.go`,
   `stream.go`, and `files.go` each hold one command group. `call.go` sends
-  a textproto request to any unary method. The `_test.go`
-  files check the event sequences the touch and keyboard commands build and
-  `call`'s method lookup and request parsing.
+  a textproto request to any unary method. The `_test.go` files check the
+  event sequences, the target and request builders, and the method lookup.
 - **`idb`**: The vendored protobuf contract and the generated Go bindings.
 - **`LIMITATIONS.md`**: Bugs in the pinned companion, limits of the tool,
   and gaps relative to upstream.

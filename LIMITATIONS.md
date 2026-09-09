@@ -144,8 +144,8 @@ way out. `pull tmp/a.txt out.txt` produces `out.txt/a.txt`.
 ### No test starts a companion
 
 The unit tests in `cmd/idb` check the event sequences the touch and
-keyboard commands build and `call`'s method lookup and request parsing.
-Nothing in `bazel test //...` starts a
+keyboard commands build, the target and drag request builders, and `call`'s
+method lookup and request parsing. Nothing in `bazel test //...` starts a
 companion or drives a simulator. A change to `dial`, to a request shape, or
 to the pin shows up only when you drive a booted simulator by hand.
 
@@ -199,8 +199,9 @@ Upstream nests interaction commands under `idb ui` and file commands under
 `idb file`. This tool uses flat names: `tap` rather than `ui tap`, `pull`
 rather than `file pull`. Upstream's `ui describe-all`, `ui describe-point`,
 and `ui describe` are one command here, `ax`, which takes no target, a
-point, or a marker. Upstream's other verbs, such as `describe`, `list-apps`,
-and `file ls`, are `call` requests here; see the table in `README.md`.
+point, or a marker. Upstream's `ui drag-and-drop` is `drag`. Upstream's
+other verbs, such as `describe`, `list-apps`, and `file ls`, are `call`
+requests here; see the table in `README.md`.
 
 ### Simulator lifecycle
 

@@ -41,6 +41,7 @@ go_binary(
 go_test(
     name = "idb_test",
     srcs = [
+        "ax_test.go",
         "call_test.go",
         "hid_test.go",
     ],

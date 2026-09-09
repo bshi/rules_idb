@@ -90,24 +90,3 @@ func TestKeyWithModifiers(t *testing.T) {
 		t.Errorf("keyWithModifiers = %q, want %q", got, want)
 	}
 }
-
-func TestParseTarget(t *testing.T) {
-	none, err := parseTarget(nil, "AXLabel", 10)
-	if err != nil || !none.empty() {
-		t.Errorf("parseTarget(nil) = %+v, %v; want an empty target", none, err)
-	}
-	marker, err := parseTarget([]string{"General"}, "AXLabel", 10)
-	if err != nil || marker.marker != "General" || marker.depth != 10 {
-		t.Errorf("parseTarget(General) = %+v, %v; want a marker", marker, err)
-	}
-	point, err := parseTarget([]string{"10", "20.5"}, "AXLabel", 10)
-	if err != nil || point.point == nil || point.point.X != 10 || point.point.Y != 20.5 {
-		t.Errorf("parseTarget(10 20.5) = %+v, %v; want a point", point, err)
-	}
-	if _, err := parseTarget([]string{"a", "b", "c"}, "AXLabel", 10); err == nil {
-		t.Error("parseTarget with three arguments succeeded, want an error")
-	}
-	if _, err := parseTarget(nil, "nonsense", 10); err == nil {
-		t.Error("parseTarget with an unknown match key succeeded, want an error")
-	}
-}

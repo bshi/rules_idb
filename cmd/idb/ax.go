@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"strconv"
 
@@ -14,29 +15,27 @@ var axCommands = []command{
 	{"ax", "[X Y | MARKER]", "print the accessibility tree as JSON, or one element by point or marker", runAX},
 	{"scroll", "DIRECTION [X Y | MARKER]", "scroll an element up, down, left, right, or to visible", runScroll},
 	{"set-value", "VALUE (X Y | MARKER)", "set an element's accessibility value", runSetValue},
+	{"drag", "SOURCE DESTINATION", "press an element or point, drag it to another, and release; each is X Y or a MARKER", runDrag},
 }
 
 // target is what an accessibility request addresses: a point, an element
 // found by a marker, or nothing, which means the whole screen or the
 // frontmost app.
 type target struct {
-	point    *idb.Point
-	marker   string
-	matchKey idb.AccessibilityActionRequest_SearchableKey
-	depth    uint32
+	point      *idb.Point
+	marker     string
+	matchKey   idb.AccessibilityActionRequest_SearchableKey
+	depth      uint32
+	ignoreCase bool
 }
 
 func (t target) empty() bool { return t.point == nil && t.marker == "" }
 
-// parseTarget reads positional arguments the way the upstream client does:
-// two numbers are a point, one token is a marker, and none is no target.
-// Quote a marker that looks like a coordinate pair.
-func parseTarget(args []string, matchKey string, depth uint) (target, error) {
-	key, err := searchableKey(matchKey)
-	if err != nil {
-		return target{}, err
-	}
-	t := target{matchKey: key, depth: uint32(depth)}
+// parse reads positional arguments the way the upstream client does: two
+// numbers are a point, one token is a marker, and none is no target. The
+// match key, depth, and case rule come from t. Quote a marker that looks
+// like a coordinate pair.
+func (t target) parse(args []string) (target, error) {
 	switch len(args) {
 	case 0:
 		return t, nil
@@ -44,7 +43,7 @@ func parseTarget(args []string, matchKey string, depth uint) (target, error) {
 		t.marker = args[0]
 		return t, nil
 	case 2:
-		if _, err := strconv.ParseFloat(args[0], 64); err == nil {
+		if isNumber(args[0]) {
 			if point, err := parsePoint(args[0], args[1]); err == nil {
 				t.point = point
 				return t, nil
@@ -52,6 +51,30 @@ func parseTarget(args []string, matchKey string, depth uint) (target, error) {
 		}
 	}
 	return target{}, fmt.Errorf("want X Y coordinates or a single MARKER, got %d arguments", len(args))
+}
+
+func parseTarget(args []string, matchKey string, depth uint, ignoreCase bool) (target, error) {
+	key, err := searchableKey(matchKey)
+	if err != nil {
+		return target{}, err
+	}
+	return target{matchKey: key, depth: uint32(depth), ignoreCase: ignoreCase}.parse(args)
+}
+
+func isNumber(s string) bool {
+	_, err := strconv.ParseFloat(s, 64)
+	return err == nil
+}
+
+// targetFlags adds -match-key, -depth, and -ignore-case to f. The returned
+// function parses the positional target after f.Parse.
+func targetFlags(f *flag.FlagSet) func(args []string) (target, error) {
+	matchKey := f.String("match-key", "AXLabel", "accessibility key a MARKER matches against")
+	depth := f.Uint("depth", 10, "deepest tree level a MARKER search visits")
+	ignoreCase := f.Bool("ignore-case", false, "match a MARKER regardless of case")
+	return func(args []string) (target, error) {
+		return parseTarget(args, *matchKey, *depth, *ignoreCase)
+	}
 }
 
 // searchableKeys spells the proto's SearchableKey values the way the
@@ -85,18 +108,12 @@ var axFormats = map[string]idb.AccessibilityInfoRequest_Format{
 	"complete": idb.AccessibilityInfoRequest_COMPLETE,
 }
 
-// runAX prints the accessibility JSON the companion returns.
-//
-// The vendored proto and the pinned companion come from the same upstream
-// tag, so the companion honours every field this request can set. A proto3
-// server ignores fields it does not know. If the proto were pinned ahead of
-// the binary, a newer filter would silently return the whole tree instead
-// of failing. Check upstream's history before sending a new field.
+// runAX prints the accessibility JSON the companion returns. The request's
+// match and filter fields have no flags here; send them through call.
 func runAX(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
 	f := newFlagSet("ax", "[X Y | MARKER]")
 	format := f.String("format", "nested", "default (a flat array), nested (children inside parents), or complete (the tree plus which backend served it, screen bounds, truncation, and any blocking modal)")
-	matchKey := f.String("match-key", "AXLabel", "accessibility key a MARKER matches against")
-	depth := f.Uint("depth", 10, "deepest tree level a MARKER search visits")
+	parseTargetArgs := targetFlags(f)
 	var keys stringList
 	f.Var(&keys, "key", "accessibility key to include; repeat for several, omit for the default set")
 	api := f.String("api", "", "backend that serves the read: ax, axbridge, or axbridge-persistent; empty uses the companion's default")
@@ -108,7 +125,7 @@ func runAX(ctx context.Context, client idb.CompanionServiceClient, args []string
 	if !ok {
 		return fmt.Errorf("-format %q: want default, nested, or complete", *format)
 	}
-	t, err := parseTarget(f.Args(), *matchKey, *depth)
+	t, err := parseTargetArgs(f.Args())
 	if err != nil {
 		return err
 	}
@@ -129,6 +146,7 @@ func runAX(ctx context.Context, client idb.CompanionServiceClient, args []string
 		request.Marker = t.marker
 		request.MatchKey = t.matchKey
 		request.Depth = t.depth
+		request.IgnoreCase = t.ignoreCase
 	} else if t.point != nil {
 		request.Point = t.point
 	}
@@ -142,8 +160,7 @@ func runAX(ctx context.Context, client idb.CompanionServiceClient, args []string
 
 func runScroll(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
 	f := newFlagSet("scroll", "DIRECTION [X Y | MARKER]")
-	matchKey := f.String("match-key", "AXLabel", "accessibility key a MARKER matches against")
-	depth := f.Uint("depth", 10, "deepest tree level a MARKER search visits")
+	parseTargetArgs := targetFlags(f)
 	f.Parse(args)
 	if err := wantAtLeast(f, 1); err != nil {
 		return err
@@ -152,7 +169,7 @@ func runScroll(ctx context.Context, client idb.CompanionServiceClient, args []st
 	if err != nil {
 		return err
 	}
-	t, err := parseTarget(f.Args()[1:], *matchKey, *depth)
+	t, err := parseTargetArgs(f.Args()[1:])
 	if err != nil {
 		return err
 	}
@@ -165,13 +182,12 @@ func runScroll(ctx context.Context, client idb.CompanionServiceClient, args []st
 
 func runSetValue(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
 	f := newFlagSet("set-value", "VALUE (X Y | MARKER)")
-	matchKey := f.String("match-key", "AXLabel", "accessibility key a MARKER matches against")
-	depth := f.Uint("depth", 10, "deepest tree level a MARKER search visits")
+	parseTargetArgs := targetFlags(f)
 	f.Parse(args)
 	if err := wantAtLeast(f, 2); err != nil {
 		return err
 	}
-	t, err := parseTarget(f.Args()[1:], *matchKey, *depth)
+	t, err := parseTargetArgs(f.Args()[1:])
 	if err != nil {
 		return err
 	}
@@ -180,6 +196,75 @@ func runSetValue(ctx context.Context, client idb.CompanionServiceClient, args []
 		SetValue: &idb.AccessibilityActionRequest_SetValue{Value: f.Arg(0)},
 	}
 	return axAction(ctx, client, "set-value", request)
+}
+
+func runDrag(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
+	f := newFlagSet("drag", "SOURCE DESTINATION")
+	parseSource := targetFlags(f)
+	toMatchKey := f.String("to-match-key", "", "accessibility key the DESTINATION marker matches against; empty uses -match-key")
+	toDepth := f.Uint("to-depth", 0, "deepest tree level the DESTINATION search visits; 0 uses -depth")
+	press := f.Float64("press-duration", 0, "seconds to hold the source before moving; 0 uses the companion's default of 0.5")
+	duration := f.Float64("duration", 0, "seconds the move takes; 0 uses the companion's default of 0.5")
+	release := f.Float64("release-duration", 0, "seconds to hold at the destination before releasing; 0 uses the companion's default of 0.1")
+	delta := f.Float64("delta", 0, "points between touch samples along the way; 0 uses the companion's default of 10")
+	f.Parse(args)
+
+	sourceArgs, destinationArgs, err := splitEndpoints(f.Args())
+	if err != nil {
+		return err
+	}
+	source, err := parseSource(sourceArgs)
+	if err != nil {
+		return err
+	}
+	destination := target{matchKey: source.matchKey, depth: source.depth, ignoreCase: source.ignoreCase}
+	if *toMatchKey != "" {
+		if destination.matchKey, err = searchableKey(*toMatchKey); err != nil {
+			return err
+		}
+	}
+	if *toDepth != 0 {
+		destination.depth = uint32(*toDepth)
+	}
+	if destination, err = destination.parse(destinationArgs); err != nil {
+		return err
+	}
+	return axAction(ctx, client, "drag", dragRequest(source, destination, *press, *duration, *release, *delta))
+}
+
+// splitEndpoints divides two to four positional arguments into a source
+// and a destination. Two leading numbers are a point; otherwise the first
+// token is a marker. The destination gets the rest.
+func splitEndpoints(args []string) (source, destination []string, err error) {
+	n := 1
+	if len(args) >= 2 && isNumber(args[0]) && isNumber(args[1]) {
+		n = 2
+	}
+	if rest := len(args) - n; len(args) < 2 || rest < 1 || rest > 2 {
+		return nil, nil, fmt.Errorf("drag wants SOURCE DESTINATION, each X Y or a MARKER, got %d arguments", len(args))
+	}
+	return args[:n], args[n:], nil
+}
+
+// dragRequest addresses source and carries destination and the timings in
+// the drag action. A zero timing means the companion's default.
+func dragRequest(source, destination target, press, duration, release, delta float64) *idb.AccessibilityActionRequest {
+	drag := &idb.AccessibilityActionRequest_Drag{
+		DestinationMatchKey: destination.matchKey,
+		DestinationDepth:    destination.depth,
+		PressDuration:       press,
+		Duration:            duration,
+		ReleaseDuration:     release,
+		Delta:               delta,
+	}
+	if destination.marker != "" {
+		drag.Destination = &idb.AccessibilityActionRequest_Drag_Marker{Marker: destination.marker}
+	} else {
+		drag.Destination = &idb.AccessibilityActionRequest_Drag_Point{Point: destination.point}
+	}
+	request := actionRequest(source)
+	request.Action = &idb.AccessibilityActionRequest_Drag_{Drag: drag}
+	return request
 }
 
 // axTap presses an element through the accessibility API. The companion
@@ -204,7 +289,7 @@ func axTap(ctx context.Context, client idb.CompanionServiceClient, t target, exp
 // actionRequest returns a request addressed at t. An empty target addresses
 // the frontmost application element.
 func actionRequest(t target) *idb.AccessibilityActionRequest {
-	request := &idb.AccessibilityActionRequest{MatchKey: t.matchKey, Depth: t.depth}
+	request := &idb.AccessibilityActionRequest{MatchKey: t.matchKey, Depth: t.depth, IgnoreCase: t.ignoreCase}
 	if t.marker != "" {
 		request.Target = &idb.AccessibilityActionRequest_Marker{Marker: t.marker}
 	} else if t.point != nil {

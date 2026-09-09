@@ -29,8 +29,7 @@ func runTap(ctx context.Context, client idb.CompanionServiceClient, args []strin
 	f := newFlagSet("tap", "X Y | MARKER")
 	duration := f.Float64("duration", 0, "seconds to hold the touch; 0 taps at once")
 	api := f.String("api", "hid", "how to tap a point: hid sends a touch, ax presses the accessibility element there")
-	matchKey := f.String("match-key", "AXLabel", "accessibility key a MARKER matches against")
-	depth := f.Uint("depth", 10, "deepest tree level a MARKER search visits")
+	parseTargetArgs := targetFlags(f)
 	expectedValue := f.String("expected-value", "", "tap only if the element's -expected-key equals this value (implies -api ax)")
 	expectedKey := f.String("expected-key", "AXLabel", "accessibility key -expected-value checks")
 	f.Parse(args)
@@ -38,12 +37,15 @@ func runTap(ctx context.Context, client idb.CompanionServiceClient, args []strin
 	if *api != "hid" && *api != "ax" {
 		return fmt.Errorf("-api %q: want hid or ax", *api)
 	}
-	target, err := parseTarget(f.Args(), *matchKey, *depth)
+	target, err := parseTargetArgs(f.Args())
 	if err != nil {
 		return err
 	}
 	if target.empty() {
 		return fmt.Errorf("tap wants X Y or a MARKER")
+	}
+	if target.marker == "" && target.ignoreCase {
+		return fmt.Errorf("-ignore-case applies only to a MARKER")
 	}
 	useAX := target.marker != "" || *api == "ax" || *expectedValue != ""
 	if !useAX {
