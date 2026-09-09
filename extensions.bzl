@@ -9,13 +9,13 @@ fetching it here loses nothing.
 
 Note three details about the pinned binary:
 
-**It is a prerelease, and it runs only on Apple Silicon.** Upstream marks
-every tag as a prerelease, so there is no stable release to prefer. The
-Homebrew formula ships v1.5.0.b3, and so does this extension. Upstream builds
-each release on a macOS 26 runner, for arm64 only. As a result, the binary
-needs macOS 15 or newer, Xcode 26 or newer, and an Apple Silicon host. The
-extension fails on an Intel Mac. The last universal release, v1.1.8, is from
-2022 and predates Xcode 26.
+**It runs only on Apple Silicon.** Upstream stopped marking tags as
+prereleases at v1.5.1, so v1.5.4 is a stable release. The Homebrew formula
+ships v1.5.4, and so does this extension. Upstream builds each release on a
+macOS 26 runner, for arm64 only. As a result, the binary needs macOS 15 or
+newer, Xcode 26 or newer, and an Apple Silicon host. The extension fails on
+an Intel Mac. The last universal release, v1.1.8, is from 2022 and predates
+Xcode 26.
 
 **The whole archive must stay together.** The archive has no top-level
 directory. The companion executable sits at the root, beside `idb-repl`, the
@@ -35,11 +35,11 @@ To update the pin, set `_VERSION` and `_SHA256`. Upstream publishes the
 checksum beside the archive as `idb-companion.macos-arm64.tar.gz.sha256`.
 """
 
-_VERSION = "1.5.0.b3"
+_VERSION = "1.5.4"
 
 # Upstream builds arm64 only, so there is one archive and no per-platform
 # table. Only Apple Silicon Macs can run this binary.
-_SHA256 = "d282ad759b6a21a86a5b5a111c5f1ef33f47ec65e533558c7ef293ccab8194c7"
+_SHA256 = "cca3e9eecc08dbf9184818fe5a2a36ac42da189c02d82886add2122dece3b630"
 
 _BUILD = """\
 # The whole archive. The companion finds Resources/ next to its own
@@ -67,7 +67,7 @@ def _idb_companion_repo_impl(rctx):
     if rctx.os.arch not in ("aarch64", "arm64"):
         fail(
             "idb_companion v{v} runs only on arm64, but this host is {arch}. ".format(v = _VERSION, arch = rctx.os.arch) +
-            "Upstream builds every v1.5.0 release for arm64 only. " +
+            "Upstream builds every v1.5 release for arm64 only. " +
             "The last universal release, v1.1.8 from 2022, predates Xcode 26. " +
             "rules_idb therefore supports only Apple Silicon Macs.",
         )

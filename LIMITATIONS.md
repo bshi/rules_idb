@@ -5,7 +5,7 @@ the `idb` command leaves out. It has three parts: bugs in the pinned
 companion, limits of this tool, and gaps relative to upstream. Each entry
 says what you see, why it happens, and what to do instead.
 
-The pinned companion is `idb_companion` v1.5.0.b3. "Upstream" means the
+The pinned companion is `idb_companion` v1.5.4. "Upstream" means the
 facebook/idb repository at that tag, and its Python `idb` client in
 particular.
 

@@ -237,12 +237,12 @@ match.
 
 | Component | Version | Location |
 | --- | --- | --- |
-| `idb_companion` | v1.5.0.b3, built 2026-08-19 | `extensions.bzl` |
-| `idb.proto` | tag v1.5.0.b3, commit 4cad3ae9db9f | `idb/idb.proto` |
+| `idb_companion` | v1.5.4, built 2026-09-08 | `extensions.bzl` |
+| `idb.proto` | tag v1.5.4, commit 1679bf546199 | `idb/idb.proto` |
 
-**Why we pin a prerelease:** Upstream marks every tag as a prerelease, so
-there is no stable release to prefer. The Homebrew formula
-`facebook/fb/idb-companion` ships v1.5.0.b3. Upstream builds each release on
+**Why this version:** Upstream stopped marking tags as prereleases at
+v1.5.1, so v1.5.4 is a stable release. The Homebrew formula
+`facebook/fb/idb-companion` also ships v1.5.4. Upstream builds each release on
 a macOS 26 runner with `./build.sh build all`. This is why the binary needs
 macOS 15, Xcode 26, and Apple Silicon.
 
@@ -268,7 +268,7 @@ something else.
 
 Every command sends only fields the pinned binary knows. The `ax` filter
 fields (`marker`, `match_key`, `depth`, `keys`, `backend`, `profile`, and
-`collect_frame_coverage`) and the `COMPLETE` format all predate v1.5.0.b3.
+`collect_frame_coverage`) and the `COMPLETE` format all predate v1.5.4.
 Before you send a new field, read upstream's history and confirm the field is
 older than the pinned companion.
 
