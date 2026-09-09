@@ -17,17 +17,18 @@
 //	bazel run @rules_idb//:idb -- key 40          # Return
 //	bazel run @rules_idb//:idb -- swipe 200 600 200 200
 //	bazel run @rules_idb//:idb -- ax
-//	bazel run @rules_idb//:idb -- screenshot out.png
 //	bazel run @rules_idb//:idb -- call describe
 //	bazel run @rules_idb//:idb -- call -raw image_data screenshot > out.png
 //
 // Run the command with no arguments to list every command. Each command
 // accepts -h and prints its own flags.
 //
-// The command set mirrors the upstream idb Python client at the pinned tag,
-// minus the sessions that must outlive a single command (debugserver, dap,
-// repl, instruments, and xctrace). Every unary method is also reachable
-// through call, which takes a textproto request.
+// The named commands cover what a raw request cannot express: the touch
+// and keyboard event sequences, the streams that start, drain, and stop,
+// and the accessibility commands that take a point or a marker. Every
+// unary method is reachable through call, which takes a textproto request.
+// The sessions that must outlive a single command (debugserver, dap, repl,
+// instruments, and xctrace) are absent.
 //
 // The pinned companion crashes on every client-streaming call that reads
 // more than one request frame: install, add-media, push, record,
@@ -99,10 +100,9 @@ type group struct {
 var groups = []group{
 	{"Touch and keyboard", hidCommands},
 	{"Accessibility", axCommands},
-	{"Target and apps", appCommands},
+	{"Apps", appCommands},
 	{"Streams (run until the deadline or Ctrl-C)", streamCommands},
 	{"Files on the target", fileCommands},
-	{"Crash logs and XCTest", diagnosticCommands},
 }
 
 func main() {

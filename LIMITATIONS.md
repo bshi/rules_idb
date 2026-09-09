@@ -42,7 +42,7 @@ What to do instead:
 | `install` | `xcrun simctl install UDID PATH` |
 | `add-media` | `xcrun simctl addmedia UDID FILE` |
 | `record`, `video-stream` | `xcrun simctl io UDID recordVideo FILE` |
-| `push` | copy into the container path that `ls` resolves under `~/Library/Developer/CoreSimulator/Devices/UDID/data` |
+| `push` | copy into the container path that `call ls` resolves under `~/Library/Developer/CoreSimulator/Devices/UDID/data` |
 | `tail` | `tail -f` on that same host path |
 | `launch -wait` | `launch`, then `log` with a predicate for the app |
 
@@ -55,9 +55,9 @@ With `-format mjpeg`, the companion answers `Failed to start Compression
 Session -12902` at the start frame, before the crash above. `-12902` is
 VideoToolbox's parameter error. The other formats reach the crash.
 
-### `focus` fails when the terminal is not frontmost
+### `call focus` fails when the terminal is not frontmost
 
-`focus` asks macOS to activate the Simulator app. macOS refuses when the
+`call focus` asks macOS to activate the Simulator app. macOS refuses when the
 caller is not the frontmost process, and the companion reports
 `Failed to focus <NSRunningApplication ...>`. This is a macOS rule, not a
 bug in this module. Click the Simulator window yourself, or run the command
@@ -126,11 +126,6 @@ The simulator interprets usage codes through its own keyboard layout. With
 a non-US layout selected in the simulator, the characters that appear can
 differ from the ones you typed.
 
-### `ls` prints paths only
-
-`ls` prints each entry's path and nothing else. The companion returns no
-size, kind, or modification time.
-
 ### `call` sends unary requests only
 
 `call` refuses a method that takes or returns a stream, and names the
@@ -178,10 +173,11 @@ ends.
 - `pull` always asks the companion to copy the file on the host. It does not
   stream a tar back, which only a remote companion needs.
 - `record` always writes to a host path. It does not stream the video back.
-- `describe` prints the name, type, OS, architecture, state, and screen
-  size. It does not print the `extended` data or the companion metadata.
-- `list-apps` prints bundle ID, name, install type, process state,
-  architectures, and pid. It does not print `debuggable`.
+  It also sends none of the encode options (`fps`, `scale_factor`,
+  `avg_bitrate`, `key_frame_rate`) that arrived in v1.5.4, because the
+  command crashes the pinned companion and nothing could verify them.
+
+`call` sends whatever the request holds, so no unary method has a gap.
 
 ### Commands left out because nothing verified them
 
@@ -200,10 +196,11 @@ test bundles.
 ### Commands upstream groups differently
 
 Upstream nests interaction commands under `idb ui` and file commands under
-`idb file`. This tool uses flat names: `tap` rather than `ui tap`, `ls`
-rather than `file ls`. Upstream's `ui describe-all`, `ui describe-point`,
+`idb file`. This tool uses flat names: `tap` rather than `ui tap`, `pull`
+rather than `file pull`. Upstream's `ui describe-all`, `ui describe-point`,
 and `ui describe` are one command here, `ax`, which takes no target, a
-point, or a marker.
+point, or a marker. Upstream's other verbs, such as `describe`, `list-apps`,
+and `file ls`, are `call` requests here; see the table in `README.md`.
 
 ### Simulator lifecycle
 

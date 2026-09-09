@@ -79,7 +79,6 @@ The most common commands:
 
 ```
 bazel run @rules_idb//:idb -- list
-bazel run @rules_idb//:idb -- describe
 bazel run @rules_idb//:idb -- launch com.apple.Preferences
 bazel run @rules_idb//:idb -- ax
 bazel run @rules_idb//:idb -- tap General
@@ -87,13 +86,12 @@ bazel run @rules_idb//:idb -- tap 201 406
 bazel run @rules_idb//:idb -- swipe 200 600 200 200
 bazel run @rules_idb//:idb -- text alice@example.test
 bazel run @rules_idb//:idb -- key 40
-bazel run @rules_idb//:idb -- screenshot out.png
 bazel run @rules_idb//:idb -- button home
 bazel run @rules_idb//:idb -- call describe
 bazel run @rules_idb//:idb -- call -raw image_data screenshot > out.png
 ```
 
-The named commands fall into six groups. `call` reaches every unary method.
+The named commands fall into five groups. `call` reaches everything else.
 
 **Touch and keyboard.** `tap`, `multi-tap`, `swipe`, `button`, `key`,
 `key-sequence`, `text`, `pinch`, `rotate`, `shake`, and `remote`.
@@ -113,35 +111,28 @@ The named commands fall into six groups. `call` reaches every unary method.
 **Accessibility.** `ax`, `scroll`, and `set-value`. See "Finding elements on
 screen" below.
 
-**Target and apps.** `describe`, `screenshot`, `focus`, `open-url`, `launch`,
-`terminate`, `list-apps`, `install`, `uninstall`, `approve`, `revoke`,
-`set-location`, `notification`, `memory-warning`, `add-media`,
-`set-preference`, `get-preference`, `list-locales`, and
-`hardware-keyboard`.
+**Apps.** `launch`, `install`, and `add-media`.
 
 - `launch`: Fails if the app is already running, unless you pass
   `-foreground-if-running`. With `-wait`, it streams the app's output until
   the deadline or Ctrl-C, then terminates the app.
-- `approve` and `revoke`: Take a bundle ID and one or more of `photos`,
-  `camera`, `contacts`, `url`, `location`, `notification`, and `microphone`.
 
 **Streams.** `log`, `record`, `video-stream`, and `tail`. These run until the
 `-timeout` deadline passes or you press Ctrl-C. Set `-timeout` to the length
 you want.
 
-**Files on the target.** `ls`, `mkdir`, `mv`, `rm`, `pull`, and `push`. Each
-takes `-container` and `-bundle-id`. The default container is `root`, the
-simulator's whole file system, or `application` when you pass `-bundle-id`.
-`pull` takes a host directory as its destination and keeps the file's name.
-
-**Crash logs and XCTest.** `crash-list`, `crash-show`, and `xctest-list`.
+**Files on the target.** `pull` and `push`. Each takes `-container` and
+`-bundle-id`. The default container is `root`, the simulator's whole file
+system, or `application` when you pass `-bundle-id`. `pull` takes a host
+directory as its destination and keeps the file's name.
 
 ### Any other method: `call`
 
 `call METHOD [REQUEST]` sends one request to any method in `idb/idb.proto`
 that neither takes nor returns a stream, and prints the response as JSON.
-Use it for a method that has no named command, or for a request field that
-a named command has no flag for.
+The named commands above exist because they do work a single request cannot
+express: they build touch sequences, run streams, or find elements by
+marker. Everything else is a plain request, and `call` sends it.
 
 - `METHOD` is the name the proto gives the method, such as `describe` or
   `accessibility_info`. You may write `-` for `_`. Run `call` with no
@@ -165,6 +156,34 @@ The JSON is the companion's whole response, so `call describe` shows every
 field the companion reports, and `call screenshot` without `-raw` shows the
 image's format and dimensions beside the base64 image data. A streaming
 method is refused with the name of the command that wraps it.
+
+Earlier versions had a named command for each of these methods:
+
+| Old command | Now |
+| --- | --- |
+| `describe` | `call describe` |
+| `screenshot FILE` | `call -raw image_data screenshot > FILE` |
+| `focus` | `call focus` |
+| `open-url URL` | `call open_url 'url: "URL"'` |
+| `terminate ID` | `call terminate 'bundle_id: "ID"'` |
+| `list-apps` | `call list_apps` |
+| `uninstall ID` | `call uninstall 'bundle_id: "ID"'` |
+| `approve ID photos` | `call approve 'bundle_id: "ID" permissions: [PHOTOS]'` |
+| `revoke ID photos` | `call revoke 'bundle_id: "ID" permissions: [PHOTOS]'` |
+| `set-location LAT LON` | `call set_location 'location { latitude: LAT longitude: LON }'` |
+| `notification ID JSON` | `call send_notification 'bundle_id: "ID" json_payload: "JSON"'` |
+| `memory-warning` | `call simulate_memory_warning` |
+| `set-preference NAME VALUE` | `call setting 'string_setting { setting: ANY name: "NAME" value: "VALUE" value_type: "string" }'` |
+| `get-preference NAME` | `call get_setting 'setting: ANY name: "NAME"'` |
+| `list-locales` | `call list_settings 'setting: LOCALE'` |
+| `hardware-keyboard on` | `call setting 'hardware_keyboard { enabled: true }'` |
+| `ls PATH` | `call ls 'paths: "PATH" container { kind: ROOT }'` |
+| `mkdir PATH` | `call mkdir 'path: "PATH" container { kind: ROOT }'` |
+| `mv A B` | `call mv 'src_paths: "A" dst_path: "B" container { kind: ROOT }'` |
+| `rm PATH` | `call rm 'paths: "PATH" container { kind: ROOT }'` |
+| `crash-list` | `call crash_list` |
+| `crash-show NAME` | `call -raw contents crash_show 'name: "NAME"'` |
+| `xctest-list` | `call xctest_list_bundles` |
 
 ### Known limits
 
@@ -208,9 +227,9 @@ or, for `scroll`, nothing, which means the frontmost app.
 The `idb` command prints the JSON exactly as the companion returns it. You can
 parse it with `jq` or with the script that drives your test.
 
-**Note on units:** The `tap`, `swipe`, `ax`, and `describe` commands use
-**points**. Screenshots use pixels, which are three times larger than points
-on these devices.
+**Note on units:** The `tap`, `swipe`, and `ax` commands use **points**, and
+`call describe` reports the screen in both. Screenshots use pixels, which are
+three times larger than points on these devices.
 
 ## For maintainers
 
@@ -222,8 +241,8 @@ This section explains how the module works for people who maintain it.
   the pin.
 - **`cmd/idb`**: The command-line tool. `main.go` starts and stops the
   companion and dispatches commands. `hid.go`, `ax.go`, `app.go`,
-  `stream.go`, `files.go`, and `diagnostics.go` each hold one command group.
-  `call.go` sends a textproto request to any unary method. The `_test.go`
+  `stream.go`, and `files.go` each hold one command group. `call.go` sends
+  a textproto request to any unary method. The `_test.go`
   files check the event sequences the touch and keyboard commands build and
   `call`'s method lookup and request parsing.
 - **`idb`**: The vendored protobuf contract and the generated Go bindings.
@@ -285,7 +304,7 @@ macOS 15, Xcode 26, and Apple Silicon.
    checksum beside the archive as `idb-companion.macos-arm64.tar.gz.sha256`.
 2. Re-vendor the proto from the same tag. See "Updating the proto".
 3. Run the commands under "Common tasks".
-4. Drive a booted simulator with `list`, `describe`, `ax`, and `tap`.
+4. Drive a booted simulator with `list`, `call describe`, `ax`, and `tap`.
 5. Try `record` and `push`. If they stop crashing the companion, remove the
    entry in `LIMITATIONS.md` and the notes in the command summaries.
 
@@ -303,11 +322,14 @@ something else.
 newer than the binary. With both at one tag, every field `call` can express
 is one the companion honours.
 
-**The command set:** The named commands mirror the upstream Python client's
-`idb` CLI at the pinned tag. Before you add one, ask whether `call` already
-covers it. When you do add one, read the companion's method handler first.
-Handlers that read more than one request frame crash the pinned companion;
-see `LIMITATIONS.md`.
+**The command set:** A named command exists only where a single request
+cannot do the job: the touch and keyboard commands build event sequences,
+the stream commands start, drain, and stop, and the accessibility commands
+find elements by point or marker. Everything unary goes through `call`.
+Before you add a named command, ask whether `call` already covers it. When
+you do add one, read the companion's method handler first. Handlers that
+read more than one request frame crash the pinned companion; see
+`LIMITATIONS.md`.
 
 ### Common tasks
 
@@ -321,7 +343,7 @@ bazel run @rules_go//go -- mod tidy
 bazel mod tidy
 ```
 
-Then drive a booted simulator with `list`, `describe`, `ax`, and `tap`. This
+Then drive a booted simulator with `list`, `call describe`, `ax`, and `tap`. This
 confirms that the pinned companion starts, reports its port, and finds its
 `Resources/` directory.
 

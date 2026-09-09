@@ -9,13 +9,11 @@ import (
 	"github.com/bshi/rules_idb/idb"
 )
 
-// fileCommands work on the target's file containers: an app's sandbox, the
-// root of the simulator's file system, the media library, and so on.
+// fileCommands copy files between the host and the target's containers: an
+// app's sandbox, the root of the simulator's file system, the media
+// library, and so on. Both stream. The unary file methods (ls, mkdir, mv,
+// rm) go through call.
 var fileCommands = []command{
-	{"ls", "PATH...", "list directories in a container", runLs},
-	{"mkdir", "PATH", "create a directory in a container", runMkdir},
-	{"mv", "SOURCE... DESTINATION", "move files within a container", runMv},
-	{"rm", "PATH...", "remove files from a container", runRm},
 	{"pull", "SOURCE DIRECTORY", "copy a file from a container into a host directory", runPull},
 	{"push", "SOURCE... DESTINATION", "copy host files into a container (crashes the pinned companion; see LIMITATIONS.md)", runPush},
 }
@@ -40,87 +38,6 @@ func containerFlags(f *flag.FlagSet) func() (*idb.FileContainer, error) {
 		}
 		return &idb.FileContainer{Kind: idb.FileContainer_Kind(v), BundleId: *bundleID}, nil
 	}
-}
-
-func runLs(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
-	f := newFlagSet("ls", "PATH...")
-	container := containerFlags(f)
-	f.Parse(args)
-	if err := wantAtLeast(f, 1); err != nil {
-		return err
-	}
-	c, err := container()
-	if err != nil {
-		return err
-	}
-	response, err := client.Ls(ctx, &idb.LsRequest{Paths: f.Args(), Container: c})
-	if err != nil {
-		return fmt.Errorf("ls: %w", err)
-	}
-	for i, listing := range response.GetListings() {
-		if f.NArg() > 1 {
-			if i > 0 {
-				fmt.Println()
-			}
-			fmt.Printf("%s:\n", listing.GetParent().GetPath())
-		}
-		for _, file := range listing.GetFiles() {
-			fmt.Println(file.GetPath())
-		}
-	}
-	return nil
-}
-
-func runMkdir(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
-	f := newFlagSet("mkdir", "PATH")
-	container := containerFlags(f)
-	f.Parse(args)
-	if err := wantArgs(f, 1); err != nil {
-		return err
-	}
-	c, err := container()
-	if err != nil {
-		return err
-	}
-	return unary("mkdir", func() error {
-		_, err := client.Mkdir(ctx, &idb.MkdirRequest{Path: f.Arg(0), Container: c})
-		return err
-	})
-}
-
-func runMv(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
-	f := newFlagSet("mv", "SOURCE... DESTINATION")
-	container := containerFlags(f)
-	f.Parse(args)
-	if err := wantAtLeast(f, 2); err != nil {
-		return err
-	}
-	c, err := container()
-	if err != nil {
-		return err
-	}
-	n := f.NArg()
-	return unary("mv", func() error {
-		_, err := client.Mv(ctx, &idb.MvRequest{SrcPaths: f.Args()[:n-1], DstPath: f.Arg(n - 1), Container: c})
-		return err
-	})
-}
-
-func runRm(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
-	f := newFlagSet("rm", "PATH...")
-	container := containerFlags(f)
-	f.Parse(args)
-	if err := wantAtLeast(f, 1); err != nil {
-		return err
-	}
-	c, err := container()
-	if err != nil {
-		return err
-	}
-	return unary("rm", func() error {
-		_, err := client.Rm(ctx, &idb.RmRequest{Paths: f.Args(), Container: c})
-		return err
-	})
 }
 
 func runPull(ctx context.Context, client idb.CompanionServiceClient, args []string) error {
