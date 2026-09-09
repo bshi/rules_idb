@@ -2,8 +2,8 @@
 
 This document lists what does not work, what works with conditions, and what
 the `idb` command leaves out. It has three parts: bugs in the pinned
-companion, limits of this tool, and gaps relative to upstream. Each entry
-says what you see, why it happens, and what to do instead.
+companion, limits of the `idb` command, and gaps relative to upstream. Each
+entry says what you see, why it happens, and what to do instead.
 
 The pinned companion is `idb_companion` v1.5.4. "Upstream" means the
 facebook/idb repository at that tag, and its Python `idb` client in
@@ -31,9 +31,9 @@ The companion reads the second frame through a helper named `requiredNext`
 `first(where:)`, which creates a new iterator on each call. The NIO stream
 underneath allows only one iterator, and the second call is a fatal error.
 
-The frames this tool sends match what the upstream Python client sends, so
-the upstream client hits the same crash. Upstream's `main` branch still has
-the same helper.
+The frames the `idb` command sends match what the upstream Python client
+sends, so the upstream client hits the same crash. Upstream's `main` branch
+still has the same helper.
 
 What to do instead:
 
@@ -60,10 +60,10 @@ VideoToolbox's parameter error. The other formats reach the crash.
 `call focus` asks macOS to activate the Simulator app. macOS refuses when the
 caller is not the frontmost process, and the companion reports
 `Failed to focus <NSRunningApplication ...>`. This is a macOS rule, not a
-bug in this module. Click the Simulator window yourself, or run the command
-from a terminal that is frontmost.
+bug in the `idb` command. Click the Simulator window yourself, or run the
+command from a terminal that is frontmost.
 
-## Limits of this tool
+## Limits of the `idb` command
 
 These come from how the `idb` command is built. They hold for every
 companion version.
@@ -89,9 +89,9 @@ name.
 Every command except `list` starts a companion, drives it, and kills it.
 Start-up takes about two seconds. A script that sends a hundred taps pays
 that cost a hundred times. The companion's `--idle-shutdown-time` and a
-shared server would avoid it, but this tool does not offer that mode.
+shared server would avoid it, but the `idb` command does not offer that mode.
 
-The tool kills the companion with SIGKILL rather than asking it to shut
+The `idb` command kills the companion with SIGKILL rather than asking it to shut
 down. The companion cleans its temporary directory only on a normal exit,
 so files can accumulate under its temporary directory.
 
@@ -103,9 +103,9 @@ seconds. A deadline that passes counts as a normal end for these commands,
 not an error, so a script cannot tell a 60-second capture from one that was
 cut short.
 
-After the stop message, the tool waits up to 30 seconds for the companion to
-finish. A recording that takes longer to close reports "the companion did
-not end the stream within 30s of stop".
+After the stop message, the `idb` command waits up to 30 seconds for the
+companion to finish. A recording that takes longer to close reports "the
+companion did not end the stream within 30s of stop".
 
 ### A marker search right after `launch` can miss
 
@@ -156,14 +156,14 @@ the command list. There is no single page that prints both.
 
 ## Gaps relative to upstream
 
-These are upstream features this tool does not offer.
+These are upstream features the `idb` command does not offer.
 
 ### Sessions that outlive a command
 
-The tool does not wrap `debugserver`, `dap`, `repl`, `instruments`,
+The `idb` command does not wrap `debugserver`, `dap`, `repl`, `instruments`,
 `xctrace_record`, or `connect`. Each opens a session that must stay alive
-across many client calls, and this tool kills the companion when the command
-ends.
+across many client calls, and the `idb` command kills the companion when the
+command ends.
 
 ### Fields the commands do not send
 
@@ -179,7 +179,7 @@ ends.
 
 `call` sends whatever the request holds, so no unary method has a gap.
 
-### Commands left out because nothing verified them
+### Upstream commands with no named command here
 
 These upstream commands have no named command here: `crash-delete`,
 `clear-keychain`, `contacts-update`, `contacts-clear`, `photos-clear`,
@@ -196,23 +196,22 @@ test bundles.
 ### Commands upstream groups differently
 
 Upstream nests interaction commands under `idb ui` and file commands under
-`idb file`. This tool uses flat names: `tap` rather than `ui tap`, `pull`
-rather than `file pull`. Upstream's `ui describe-all`, `ui describe-point`,
-and `ui describe` are one command here, `ax`, which takes no target, a
-point, or a marker. Upstream's `ui drag-and-drop` is `drag`. Upstream's
-other verbs, such as `describe`, `list-apps`, and `file ls`, are `call`
-requests here; see the table in `README.md`.
+`idb file`. The `idb` command uses flat names: `tap` rather than `ui tap`,
+`pull` rather than `file pull`. Upstream's `ui describe-all`,
+`ui describe-point`, and `ui describe` are one command here, `ax`, which
+takes no target, a point, or a marker. Upstream's `ui drag-and-drop` is
+`drag`. Upstream's other verbs, such as `describe`, `list-apps`, and
+`file ls`, are `call` requests here; see the table in `README.md`.
 
 ### Simulator lifecycle
 
-The tool does not boot, shut down, erase, create, clone, or delete
+The `idb` command does not boot, shut down, erase, create, clone, or delete
 simulators. The companion offers `--boot`, `--shutdown`, `--erase`,
 `--create`, `--clone`, and `--delete`, and `xcrun simctl` offers the same.
 Use `simctl`.
 
 ### Physical devices
 
-Pass `-only ""` to let the companion see devices. Nothing in this tool has
-been tried against a device. The `remote` command targets tvOS. It has only
-been tried against an iPhone simulator, where the command succeeds and the
-effect was not checked.
+Pass `-only ""` to let the companion see devices. Nobody has run the `idb`
+command against a device. The `remote` command targets tvOS. It has only run
+against an iPhone simulator, where it succeeds and nobody checked the effect.

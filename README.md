@@ -16,6 +16,10 @@ failing when the permission is missing.
 This module talks to the simulator through `idb_companion` instead. It needs no
 permission at all.
 
+Two names recur in this document. "The companion" is `idb_companion`, the
+server that drives the simulator. "Upstream" is facebook/idb, the project
+that publishes the companion.
+
 ## For users
 
 This section explains how to install and use the module in your own Bazel
@@ -44,9 +48,8 @@ git_override(
 )
 ```
 
-You do not need to wire anything else. The module declares the fetch for
-`idb_companion` itself, so the pinned binary arrives automatically through the
-dependency graph.
+You do not need to configure anything else. The module declares the fetch
+for the companion itself, so Bazel downloads the pinned binary for you.
 
 ### Usage
 
@@ -130,11 +133,12 @@ directory as its destination and keeps the file's name.
 
 ### Any other method: `call`
 
-`call METHOD [REQUEST]` sends one request to any method in `idb/idb.proto`
-that neither takes nor returns a stream, and prints the response as JSON.
-The named commands above exist because they do work a single request cannot
-express: they build touch sequences, run streams, or find elements by
-marker. Everything else is a plain request, and `call` sends it.
+`call METHOD [REQUEST]` sends one request to a method in `idb/idb.proto`,
+waits for its one response, and prints that response as JSON. It works for
+every method that does not stream. The named commands above exist because
+they do work a single request cannot express: they build touch sequences,
+run streams, or find elements by marker. Everything else is a plain
+request, and `call` sends it.
 
 - `METHOD` is the name the proto gives the method, such as `describe` or
   `accessibility_info`. You may write `-` for `_`. Run `call` with no
@@ -156,8 +160,8 @@ bazel run @rules_idb//:idb -- call -raw image_data screenshot 'format: JPEG comp
 
 The JSON is the companion's whole response, so `call describe` shows every
 field the companion reports, and `call screenshot` without `-raw` shows the
-image's format and dimensions beside the base64 image data. A streaming
-method is refused with the name of the command that wraps it.
+image's format and dimensions beside the base64 image data. If you name a
+streaming method, `call` refuses and tells you which command wraps it.
 
 Earlier versions had a named command for each of these methods:
 
@@ -187,13 +191,6 @@ Earlier versions had a named command for each of these methods:
 | `crash-show NAME` | `call -raw contents crash_show 'name: "NAME"'` |
 | `xctest-list` | `call xctest_list_bundles` |
 
-### Known limits
-
-`LIMITATIONS.md` lists what does not work and why. The short version: the
-pinned companion crashes on `install`, `add-media`, `push`, `record`,
-`video-stream`, `tail`, and `launch -wait`, and this tool does not wrap the
-companion's debugger, REPL, and profiler sessions.
-
 ### Finding elements on screen
 
 To make your test scripts survive layout changes, do not hardcode tap
@@ -219,10 +216,10 @@ Example output for `ax General` in the Settings app:
 
 To tap the element from its frame instead, tap its centre: `tap 201 406`.
 
-Three flags shape the read. `-format complete` wraps the tree in a document
-that also names the backend that served it, the screen bounds, whether the
-tree was truncated, and any modal that blocks the app. `-key` limits each
-element to the keys you name. `-api` chooses the backend.
+Three flags change what `ax` prints. `-format complete` wraps the tree in a
+document that also names the backend that served it, the screen bounds,
+whether the tree was truncated, and any modal that blocks the app. `-key`
+limits each element to the keys you name. `-api` chooses the backend.
 
 To list every element whose label contains a string, or only the elements a
 user can act on, send the request through `call`, which reaches the fields
@@ -251,6 +248,13 @@ pixels, which are three times larger than points on these devices. A
 screenshot request can take `unit: POINTS` so that its `crop` uses the same
 numbers as `tap`.
 
+### Known limits
+
+`LIMITATIONS.md` lists what does not work and why. The short version: the
+pinned companion crashes on `install`, `add-media`, `push`, `record`,
+`video-stream`, `tail`, and `launch -wait`, and the `idb` command does not
+wrap the companion's debugger, REPL, and profiler sessions.
+
 ## For maintainers
 
 This section explains how the module works for people who maintain it.
@@ -265,13 +269,13 @@ This section explains how the module works for people who maintain it.
   a textproto request to any unary method. The `_test.go` files check the
   event sequences, the target and request builders, and the method lookup.
 - **`idb`**: The vendored protobuf contract and the generated Go bindings.
-- **`LIMITATIONS.md`**: Bugs in the pinned companion, limits of the tool,
-  and gaps relative to upstream.
+- **`LIMITATIONS.md`**: Bugs in the pinned companion, limits of the `idb`
+  command, and gaps relative to upstream.
 
 ### Architecture
 
-`idb_companion`, which this document calls the companion, is a gRPC server.
-For every command except `list`, the `idb` command does four things:
+The companion is a gRPC server. For every command except `list`, the `idb`
+command does four things:
 
 1. Starts an `idb_companion` process for the target simulator.
 2. Reads the port number from the first line of JSON that the companion prints.
@@ -291,20 +295,21 @@ The client uses standard `grpc-go`. The bindings come from `rules_go`'s
 standard `go_grpc_library`. This module does not define a protoc compiler and
 does not pin a plugin.
 
-**Why we use port 0:** We tell the companion to use port 0, not its default
-port of 10882. If we used a fixed port, two commands run one after another
-would race. The second command binds before the first has released the port,
-and fails with `EADDRINUSE`. By using port 0, the operating system assigns a
-free port, and the companion reports which port it received.
+**Why the port is 0:** The `idb` command asks the companion for port 0, not
+the companion's default of 10882. With a fixed port, two commands run one
+after another would race: the second binds before the first has released the
+port, and fails with `EADDRINUSE`. With port 0, the operating system assigns
+a free port, and the companion reports which port it received.
 
-**Why we pass `--only simulator`:** Without it, the companion also loads the
-device frameworks and waits up to five seconds for a device to appear before
-it resolves `booted` or `only`. Pass `-only ""` to drive a physical device.
+**Why the companion gets `--only simulator`:** Without it, the companion also
+loads the device frameworks and waits up to five seconds for a device to
+appear before it resolves `booted` or `only`. Pass `-only ""` to drive a
+physical device.
 
 ### Versions and pinning
 
-We pin the companion binary and the protobuf definition separately. They do not
-match.
+The companion binary and the protobuf definition have separate pins. Both
+must come from the same upstream tag.
 
 | Component | Version | Location |
 | --- | --- | --- |
@@ -331,8 +336,9 @@ macOS 15, Xcode 26, and Apple Silicon.
 `proto/idb.proto` at the pinned tag. Copy the file from the new tag, then
 record its sha256 in `idb/BUILD.bazel`.
 
-**The version trap:** Pin the proto and the binary to the same tag. We use
-proto3, so the companion silently ignores any field it does not recognise.
+**The version trap:** Pin the proto and the binary to the same tag. The
+proto is proto3, so the companion silently ignores any field it does not
+recognise.
 If you pin the proto ahead of the binary, a client can send a field that the
 server accepts but ignores. The request then appears to succeed but does
 something else.
@@ -362,15 +368,15 @@ bazel run @rules_go//go -- mod tidy
 bazel mod tidy
 ```
 
-Then drive a booted simulator with `list`, `call describe`, `ax`, and `tap`. This
-confirms that the pinned companion starts, reports its port, and finds its
-`Resources/` directory.
+Then drive a booted simulator with `list`, `call describe`, `ax`, and `tap`.
+This confirms that the pinned companion starts, reports its port, and finds
+its `Resources/` directory.
 
 The `go.mod` file exists so Gazelle can resolve imports, not so `go build`
-works. Bazel generates the bindings in the `idb/` folder and we never check
-them in. The `idb/doc.go` file contains a standalone package clause. This
-allows `go mod tidy` to resolve the import locally instead of trying to fetch
-the module from GitHub.
+works. Bazel generates the bindings in the `idb/` folder, and the repository
+does not hold them. The `idb/doc.go` file contains a standalone package
+clause. This allows `go mod tidy` to resolve the import locally instead of
+trying to fetch the module from GitHub.
 
 ### Licence
 
