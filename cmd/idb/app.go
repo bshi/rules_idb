@@ -35,10 +35,16 @@ func runLaunch(ctx context.Context, client idb.CompanionServiceClient, args []st
 		return err
 	}
 
-	// The stream outlives ctx when -wait is set: ctx ending is the cue to
-	// send Stop, and the companion must still be reachable to receive it.
-	streamCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// With -wait, the stream outlives ctx: ctx ending is the cue to send
+	// Stop, and the companion must still be reachable to receive it.
+	// Without -wait, the stream ends after the start response, and the
+	// deadline should still bound the wait for it.
+	streamCtx := ctx
+	if *wait {
+		var cancel context.CancelFunc
+		streamCtx, cancel = detached()
+		defer cancel()
+	}
 	stream, err := client.Launch(streamCtx)
 	if err != nil {
 		return fmt.Errorf("launch: %w", err)
@@ -137,6 +143,11 @@ func runInstall(ctx context.Context, client idb.CompanionServiceClient, args []s
 	requests = append(requests, &idb.InstallRequest{Value: &idb.InstallRequest_Payload{Payload: filePayload(path)}})
 	for _, request := range requests {
 		if err := stream.Send(request); err != nil {
+			// io.EOF means the companion ended the stream. The receive
+			// loop below reports why.
+			if err == io.EOF {
+				break
+			}
 			return fmt.Errorf("install: %w", err)
 		}
 	}
@@ -180,6 +191,11 @@ func runAddMedia(ctx context.Context, client idb.CompanionServiceClient, args []
 			return err
 		}
 		if err := stream.Send(&idb.AddMediaRequest{Payload: filePayload(path)}); err != nil {
+			// io.EOF means the companion ended the stream. CloseAndRecv
+			// reports why.
+			if err == io.EOF {
+				break
+			}
 			return fmt.Errorf("add-media: %w", err)
 		}
 	}

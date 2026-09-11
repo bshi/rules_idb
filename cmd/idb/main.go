@@ -123,11 +123,16 @@ func main() {
 
 	// Ctrl-C ends the context. Streaming commands send their stop message
 	// on that signal, so a recording still reaches its file. A second
-	// Ctrl-C kills the process, because NotifyContext restores the default
-	// handler once the context ends.
-	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Ctrl-C kills the process: once the first signal ends the context,
+	// the goroutine unregisters the handler, which restores the default
+	// exit. NotifyContext alone would swallow every later signal.
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	go func() {
+		<-signalCtx.Done()
+		stopSignals()
+	}()
+	ctx, cancel := context.WithTimeout(signalCtx, *timeout)
 	defer cancel()
 
 	opts := options{udid: *udid, only: *only, logLevel: *logLevel}

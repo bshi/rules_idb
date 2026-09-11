@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"strconv"
 
 	"github.com/bshi/rules_idb/idb"
@@ -263,6 +264,11 @@ func send(ctx context.Context, client idb.CompanionServiceClient, events []*idb.
 	}
 	for _, event := range events {
 		if err := stream.Send(event); err != nil {
+			// io.EOF means the companion ended the stream. CloseAndRecv
+			// reports why.
+			if err == io.EOF {
+				break
+			}
 			return fmt.Errorf("send hid event: %w", err)
 		}
 	}

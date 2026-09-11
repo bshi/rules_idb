@@ -88,17 +88,25 @@ func runPush(ctx context.Context, client idb.CompanionServiceClient, args []stri
 	if err != nil {
 		return fmt.Errorf("push: %w", err)
 	}
+	// The companion reads the destination first and the payloads after it.
 	n := f.NArg()
-	inner := &idb.PushRequest{Value: &idb.PushRequest_Inner_{Inner: &idb.PushRequest_Inner{DstPath: f.Arg(n - 1), Container: c}}}
-	if err := stream.Send(inner); err != nil {
-		return fmt.Errorf("push: %w", err)
+	requests := []*idb.PushRequest{
+		{Value: &idb.PushRequest_Inner_{Inner: &idb.PushRequest_Inner{DstPath: f.Arg(n - 1), Container: c}}},
 	}
 	for _, source := range f.Args()[:n-1] {
 		path, err := absolute(source)
 		if err != nil {
 			return err
 		}
-		if err := stream.Send(&idb.PushRequest{Value: &idb.PushRequest_Payload{Payload: filePayload(path)}}); err != nil {
+		requests = append(requests, &idb.PushRequest{Value: &idb.PushRequest_Payload{Payload: filePayload(path)}})
+	}
+	for _, request := range requests {
+		if err := stream.Send(request); err != nil {
+			// io.EOF means the companion ended the stream. CloseAndRecv
+			// reports why.
+			if err == io.EOF {
+				break
+			}
 			return fmt.Errorf("push: %w", err)
 		}
 	}

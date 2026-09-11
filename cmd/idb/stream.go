@@ -28,14 +28,15 @@ const stopGrace = 30 * time.Second
 // untilStopped waits for ctx to end, asks the companion to stop, and then
 // waits for the stream to drain. done reports the drain's result. When the
 // companion ends the stream on its own first, untilStopped returns that
-// result and sends no stop.
+// result and sends no stop. A stop that reports io.EOF means the companion
+// ended the stream in the meantime, and done carries the reason.
 func untilStopped(ctx context.Context, done <-chan error, stop func() error) error {
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
 	}
-	if err := stop(); err != nil {
+	if err := stop(); err != nil && err != io.EOF {
 		return fmt.Errorf("stop: %w", err)
 	}
 	select {

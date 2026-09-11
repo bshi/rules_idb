@@ -13,7 +13,7 @@ import (
 // by point or by marker, so a test need not hardcode coordinates.
 var axCommands = []command{
 	{"ax", "[X Y | MARKER]", "print the accessibility tree as JSON, or one element by point or marker", runAX},
-	{"scroll", "DIRECTION [X Y | MARKER]", "scroll an element up, down, left, right, or to visible", runScroll},
+	{"scroll", "DIRECTION [X Y | MARKER]", "scroll an element up, down, left, right, or visible (into view)", runScroll},
 	{"set-value", "VALUE (X Y | MARKER)", "set an element's accessibility value", runSetValue},
 	{"drag", "SOURCE DESTINATION", "press an element or point, drag it to another, and release; each is X Y or a MARKER", runDrag},
 }
