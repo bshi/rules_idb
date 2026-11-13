@@ -5,7 +5,7 @@ the `idb` command leaves out. It has three parts: bugs in the pinned
 companion, limits of the `idb` command, and gaps relative to upstream. Each
 entry says what you see, why it happens, and what to do instead.
 
-The pinned companion is `idb_companion` v1.5.4. "Upstream" means the
+The pinned companion is `idb_companion` v1.7.8. "Upstream" means the
 facebook/idb repository at that tag, and its Python `idb` client in
 particular.
 
@@ -14,46 +14,6 @@ particular.
 These are faults in the companion binary. You cannot fix them from this side
 of the gRPC connection. They go away when the pin moves to a companion with
 the fix. See "Updating the companion" in `README.md`.
-
-### Seven commands crash the companion
-
-`install`, `add-media`, `push`, `record`, `video-stream`, `tail`, and
-`launch -wait` crash the companion. The command prints
-`error reading from server: EOF`, and the companion's stderr ends with:
-
-```
-NIOThrowingAsyncSequenceProducer allows only a single AsyncIterator to be created
-```
-
-Each of these commands sends more than one request frame on one stream.
-The companion reads the second frame through a helper named `requiredNext`
-(`Companion/Utility/AsyncSequence+Extension.swift`). That helper calls
-`first(where:)`, which creates a new iterator on each call. The NIO stream
-underneath allows only one iterator, and the second call is a fatal error.
-
-The frames the `idb` command sends match what the upstream Python client
-sends, so the upstream client hits the same crash. Upstream's `main` branch
-still has the same helper.
-
-What to do instead:
-
-| Command | Alternative |
-| --- | --- |
-| `install` | `xcrun simctl install UDID PATH` |
-| `add-media` | `xcrun simctl addmedia UDID FILE` |
-| `record`, `video-stream` | `xcrun simctl io UDID recordVideo FILE` |
-| `push` | copy into the container path that `call ls` resolves under `~/Library/Developer/CoreSimulator/Devices/UDID/data` |
-| `tail` | `tail -f` on that same host path |
-| `launch -wait` | `launch`, then `log` with a predicate for the app |
-
-A `record` or `video-stream` run starts the capture before it crashes, so
-an empty or partial output file can remain.
-
-### `video-stream -format mjpeg` fails before it crashes
-
-With `-format mjpeg`, the companion answers `Failed to start Compression
-Session -12902` at the start frame, before the crash above. `-12902` is
-VideoToolbox's parameter error. The other formats reach the crash.
 
 ### `call focus` fails when the terminal is not frontmost
 
@@ -132,8 +92,9 @@ differ from the ones you typed.
 command that wraps it. A streaming method needs more than one request
 frame, or a reader that runs until Ctrl-C, and `call` offers neither. The
 streaming methods with no command (`debugserver`, `dap`, `repl`,
-`instruments_run`, `xctrace_record`, `xctest_run`, `connect`) stay out of
-reach.
+`xctrace_record`, `xctest_run`, `connect`, `forward_port`, `profile`,
+`accessibility_quiescence`, `inject_audio`, and `inject_video`) stay out
+of reach.
 
 ### `pull` writes into a directory
 
@@ -160,22 +121,21 @@ These are upstream features the `idb` command does not offer.
 
 ### Sessions that outlive a command
 
-The `idb` command does not wrap `debugserver`, `dap`, `repl`, `instruments`,
-`xctrace_record`, or `connect`. Each opens a session that must stay alive
+The `idb` command does not wrap `debugserver`, `dap`, `repl`,
+`xctrace_record`, `forward_port`, or `connect`. Each opens a session that must stay alive
 across many client calls, and the `idb` command kills the companion when the
 command ends.
 
 ### Fields the commands do not send
 
 - `install` sends a host path only. It does not stream file data, fetch a
-  URL, choose a compression format, set a name hint, or link a dSYM to a
-  bundle.
+  URL, choose a compression format, set a name hint, set `connect_to`, or
+  link a dSYM to a bundle.
 - `pull` always asks the companion to copy the file on the host. It does not
   stream a tar back, which only a remote companion needs.
 - `record` always writes to a host path. It does not stream the video back.
   It also sends none of the encode options (`fps`, `scale_factor`,
-  `avg_bitrate`, `key_frame_rate`) that arrived in v1.5.4, because the
-  command crashes the pinned companion and nothing could verify them.
+  `avg_bitrate`, `key_frame_rate`) that arrived in v1.5.4.
 
 `call` sends whatever the request holds, so no unary method has a gap.
 

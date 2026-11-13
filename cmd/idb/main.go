@@ -28,15 +28,7 @@
 // and the accessibility commands that take a point or a marker. Every
 // unary method is reachable through call, which takes a textproto request.
 // The sessions that must outlive a single command (debugserver, dap, repl,
-// instruments, and xctrace) are absent.
-//
-// The pinned companion crashes on every client-streaming call that reads
-// more than one request frame: install, add-media, push, record,
-// video-stream, tail, and launch -wait. Its requiredNext helper makes a new
-// iterator per read, and the NIO request stream allows only one. Those
-// commands send the same frames the upstream client sends, so they start
-// working when the pin moves to a companion with the fix. LIMITATIONS.md
-// explains the crash and the alternatives.
+// and xctrace) are absent.
 package main
 
 import (

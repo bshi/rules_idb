@@ -251,9 +251,8 @@ numbers as `tap`.
 ### Known limits
 
 `LIMITATIONS.md` lists what does not work and why. The short version: the
-pinned companion crashes on `install`, `add-media`, `push`, `record`,
-`video-stream`, `tail`, and `launch -wait`, and the `idb` command does not
-wrap the companion's debugger, REPL, and profiler sessions.
+`idb` command does not wrap the companion's debugger, REPL, and profiler
+sessions, and it starts a new companion for every command.
 
 ## For maintainers
 
@@ -313,12 +312,12 @@ must come from the same upstream tag.
 
 | Component | Version | Location |
 | --- | --- | --- |
-| `idb_companion` | v1.5.4, built 2026-09-08 | `extensions.bzl` |
-| `idb.proto` | tag v1.5.4, commit 1679bf546199 | `idb/idb.proto` |
+| `idb_companion` | v1.7.8, built 2026-11-01 | `extensions.bzl` |
+| `idb.proto` | tag v1.7.8, commit c793afad2a31 | `idb/idb.proto` |
 
 **Why this version:** Upstream stopped marking tags as prereleases at
-v1.5.1, so v1.5.4 is a stable release. The Homebrew formula
-`facebook/fb/idb-companion` also ships v1.5.4. Upstream builds each release on
+v1.5.1, so v1.7.8 is a stable release. The Homebrew formula
+`facebook/fb/idb-companion` also ships v1.7.8. Upstream builds each release on
 a macOS 26 runner with `./build.sh build all`. This is why the binary needs
 macOS 15, Xcode 26, and Apple Silicon.
 
@@ -329,8 +328,9 @@ macOS 15, Xcode 26, and Apple Silicon.
 2. Re-vendor the proto from the same tag. See "Updating the proto".
 3. Run the commands under "Common tasks".
 4. Drive a booted simulator with `list`, `call describe`, `ax`, and `tap`.
-5. Try `record` and `push`. If they stop crashing the companion, remove the
-   entry in `LIMITATIONS.md` and the notes in the command summaries.
+5. Drive the stream and upload commands: `install`, `add-media`, `push`,
+   `record`, `video-stream`, `tail`, and `launch -wait`. Each one sends
+   more than one request frame on one stream, which v1.5.4 could not read.
 
 **Updating the proto:** The vendored `idb.proto` is a byte-for-byte copy of
 `proto/idb.proto` at the pinned tag. Copy the file from the new tag, then
@@ -352,9 +352,8 @@ cannot do the job: the touch and keyboard commands build event sequences,
 the stream commands start, drain, and stop, and the accessibility commands
 find elements by point or marker. Everything unary goes through `call`.
 Before you add a named command, ask whether `call` already covers it. When
-you do add one, read the companion's method handler first. Handlers that
-read more than one request frame crash the pinned companion; see
-`LIMITATIONS.md`.
+you do add one, read the companion's method handler first, and drive it
+against a booted simulator. No unit test starts a companion.
 
 ### Common tasks
 

@@ -14,9 +14,9 @@ import (
 // host paths as payload frames. The unary app methods (describe, terminate,
 // uninstall, approve, and so on) go through call.
 var appCommands = []command{
-	{"launch", "BUNDLE_ID [ARG...]", "launch an app; -wait streams its output until Ctrl-C, then terminates it (crashes the pinned companion; see LIMITATIONS.md)", runLaunch},
-	{"install", "PATH", "install an app, test bundle, dylib, dSYM, or framework from a host path (crashes the pinned companion; see LIMITATIONS.md)", runInstall},
-	{"add-media", "FILE...", "add photos and videos from host paths to the photo library (crashes the pinned companion; see LIMITATIONS.md)", runAddMedia},
+	{"launch", "BUNDLE_ID [ARG...]", "launch an app; -wait streams its output until Ctrl-C, then terminates it", runLaunch},
+	{"install", "PATH", "install an app, test bundle, dylib, dSYM, or framework from a host path", runInstall},
+	{"add-media", "FILE...", "add photos and videos from host paths to the photo library", runAddMedia},
 }
 
 func runLaunch(ctx context.Context, client idb.CompanionServiceClient, args []string) error {

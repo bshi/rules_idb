@@ -16,24 +16,34 @@ service CompanionService {
   rpc debugserver(stream DebugServerRequest)
       returns (stream DebugServerResponse) {}
   rpc dap(stream DapRequest) returns (stream DapResponse) {}
+  rpc forward_port(stream ForwardPortRequest)
+      returns (stream ForwardPortResponse) {}
   rpc describe(TargetDescriptionRequest) returns (TargetDescriptionResponse) {}
   rpc install(stream InstallRequest) returns (stream InstallResponse) {}
-  rpc instruments_run(stream InstrumentsRunRequest)
-      returns (stream InstrumentsRunResponse) {}
   rpc log(LogRequest) returns (stream LogResponse) {}
   rpc xctrace_record(stream XctraceRecordRequest)
       returns (stream XctraceRecordResponse) {}
+  rpc profile(stream ProfileRequest) returns (stream ProfileResponse) {}
   // Interaction
   rpc accessibility_info(AccessibilityInfoRequest)
       returns (AccessibilityInfoResponse) {}
   rpc accessibility_action(AccessibilityActionRequest)
       returns (AccessibilityActionResponse) {}
+  rpc accessibility_quiescence(AccessibilityQuiescenceRequest)
+      returns (stream AccessibilityQuiescenceResponse) {}
   rpc focus(FocusRequest) returns (FocusResponse) {}
+  rpc get_orientation(GetOrientationRequest) returns (GetOrientationResponse) {}
+  rpc set_orientation(SetOrientationRequest) returns (SetOrientationResponse) {}
+  rpc hinge_angle(HingeAngleRequest) returns (HingeAngleResponse) {}
   rpc hid(stream HIDEvent) returns (HIDResponse) {}
   rpc open_url(OpenUrlRequest) returns (OpenUrlRequest) {}
   rpc set_location(SetLocationRequest) returns (SetLocationResponse) {}
   rpc send_notification(SendNotificationRequest)
       returns (SendNotificationResponse) {}
+  rpc delivered_notifications(DeliveredNotificationsRequest)
+      returns (DeliveredNotificationsResponse) {}
+  rpc clear_delivered_notifications(ClearDeliveredNotificationsRequest)
+      returns (ClearDeliveredNotificationsResponse) {}
   rpc simulate_memory_warning(SimulateMemoryWarningRequest)
       returns (SimulateMemoryWarningResponse) {}
   // Settings
@@ -43,6 +53,7 @@ service CompanionService {
   rpc contacts_update(ContactsUpdateRequest) returns (ContactsUpdateResponse) {}
   rpc contacts_clear(ContactsClearRequest) returns (ContactsClearResponse) {}
   rpc photos_clear(PhotosClearRequest) returns (PhotosClearResponse) {}
+  rpc lock_screen(LockScreenRequest) returns (LockScreenResponse) {}
   rpc setting(SettingRequest) returns (SettingResponse) {} // Sets settings
   rpc get_setting(GetSettingRequest) returns (GetSettingResponse) {
   } // Gets current setting
@@ -55,6 +66,9 @@ service CompanionService {
   rpc uninstall(UninstallRequest) returns (UninstallResponse) {}
   // Video/Audio
   rpc add_media(stream AddMediaRequest) returns (AddMediaResponse) {}
+  rpc inject_audio(stream InjectAudioRequest) returns (InjectAudioResponse) {}
+  rpc inject_video(stream InjectVideoRequest)
+      returns (stream InjectVideoResponse) {}
   rpc record(stream RecordRequest) returns (stream RecordResponse) {}
   rpc screenshot(ScreenshotRequest) returns (ScreenshotResponse) {}
   rpc video_stream(stream VideoStreamRequest)
@@ -80,11 +94,70 @@ service CompanionService {
   rpc tail(stream TailRequest) returns (stream TailResponse) {}
 }
 
+// One RPC opens one connection to the companion's selected physical device.
+// The first request must be Open. Subsequent requests are opaque byte chunks,
+// each at most 64 KiB. Client stream completion flushes accepted writes and
+// starts a bounded response drain before closing the device connection.
+message ForwardPortRequest {
+  message Open {
+    uint32 port = 1; // 1...65535
+  }
+  oneof event {
+    Open open = 1;
+    bytes data = 2;
+  }
+}
+
+message ForwardPortResponse {
+  message Opened {}
+  // Opened acknowledges a successful device connection. Response stream
+  // completion ends the connection. Empty data is not EOF.
+  // Final non-OK status means the connection failed;
+  // interrupted connections must not be automatically reopened or replayed.
+  oneof event {
+    Opened opened = 1;
+    bytes data = 2;
+  }
+}
+
+message GetOrientationRequest {}
+
+message GetOrientationResponse {
+  enum Orientation {
+    UNKNOWN = 0;
+    PORTRAIT = 1;
+    PORTRAIT_UPSIDE_DOWN = 2;
+    LANDSCAPE_LEFT = 3;
+    LANDSCAPE_RIGHT = 4;
+    FACE_UP = 5;
+    FACE_DOWN = 6;
+  }
+  // Physical device orientation, independent of application interface rotation.
+  Orientation orientation = 1;
+}
+
+message SetOrientationRequest {
+  // Physical landscape directions; legacy HID orientation encoding is
+  // unchanged.
+  HIDEvent.HIDOrientationType orientation = 1;
+}
+
+message SetOrientationResponse {}
+
+message HingeAngleRequest {}
+
+message HingeAngleResponse {
+  // A fresh measured hinge angle in degrees, from 0 (closed) to 180 (flat).
+  double angle = 1;
+}
+
 message Payload {
   oneof source {
     string file_path = 1;
     bytes data = 2;
     string url = 3;
+    // Declares how the payload that follows is compressed. It is a frame of
+    // its own, sent before that payload; without one the payload is GZIP.
     Compression compression = 4;
   }
   enum Compression {
@@ -106,6 +179,22 @@ message CompanionInfo {
   string udid = 1;
   bool is_local = 4;
   bytes metadata = 6;
+  // The compressions the companion can extract an app stream from. Companions
+  // that predate this field leave it empty, and only extract GZIP.
+  repeated Payload.Compression supported_compressions = 7;
+  // Whether the companion can install a zstd compressed zip app stream. The
+  // stream starts with a zstd skippable frame whose magic is 0x184D2A5E and
+  // whose 8 byte content is "idb-zip\0", which tells it apart from a
+  // compressed tar. Companions without this must be sent the zip as is.
+  bool zstd_zip_streams = 8;
+  // The destinations whose stream the companion reads as a zip, or as a zstd
+  // compressed zip if zstd_zip_streams is set, telling it apart from a tar by
+  // its first bytes. Companions that predate this field leave it empty, and
+  // read only an app stream as a zip.
+  repeated InstallRequest.Destination zip_stream_destinations = 9;
+  // Whether the companion accepts InstallRequest.connect_to with a url
+  // payload. Companions without it reject an install stream that carries one.
+  bool install_connect_to = 10;
 }
 
 enum Setting {
@@ -204,9 +293,30 @@ message InstallRequest {
     BundleType bundle_type = 1;
     string bundle_id = 2;
   }
+  // Where to open a url payload's connection instead of the address its host
+  // resolves to, as curl's --connect-to does. The url's host is still the name
+  // TLS verifies the server against and the HTTP Host it asks for.
+  message ConnectTo {
+    // A host name, or an IPv4 or IPv6 address without brackets.
+    string host = 1;
+    // 1 to 65535.
+    uint32 port = 2;
+  }
   // 5 was `bundle_id`, the form link_dsym_to_bundle replaced.
   reserved 5;
   reserved "bundle_id";
+  // An install is a stream of frames: the destination first, then each option
+  // at most once, then the payload. A data payload continues across as many
+  // frames as it needs. The compression frame counts as an option.
+  //
+  // Current companions accept the options in any order and reject a repeated
+  // one. Older companions accept only this order: name_hint, make_debuggable,
+  // override_modification_time, skip_signing_bundles, link_dsym_to_bundle,
+  // compression. Clients send that order so they work with either, with
+  // connect_to just before compression.
+  //
+  // connect_to is accepted only with a url payload. A companion that predates
+  // it rejects the stream instead of ignoring the option.
   oneof value {
     Destination destination = 1;
     Payload payload = 2;
@@ -215,12 +325,18 @@ message InstallRequest {
     LinkDsymToBundle link_dsym_to_bundle = 6;
     bool override_modification_time = 7;
     bool skip_signing_bundles = 8;
+    ConnectTo connect_to = 9;
   }
 }
 
 message InstallResponse {
+  // Set on the final response, once the artifact is installed.
   string name = 1;
   string uuid = 2;
+  // An intermediate response: how much of a URL install's download has
+  // arrived, as a whole-number percentage from 0 to 100. Only rises, and only
+  // sent for apps whose download states its length; clients treat any response
+  // with a name as the installed artifact.
   double progress = 3;
 }
 
@@ -325,6 +441,10 @@ message AccessibilityInfoRequest {
     AX = 1;
     AXBRIDGE = 2;
     AXBRIDGE_PERSISTENT = 3;
+    // The host translation sent through CoreSimulator's own accessibility
+    // client rather than idb's connection to CoreSimulatorBridge. An older
+    // server does not recognize it and serves the read as if it were unset.
+    AX_CORESIMULATOR = 4;
   }
   Point point = 2;
   Format format = 3;
@@ -360,6 +480,31 @@ message AccessibilityInfoRequest {
   // Compare match — and, on a marker read, marker — case-insensitively.
   bool ignore_case = 12;
   Filter filter = 13;
+  // The assistive client the read claims to be, which decides what the
+  // application answers with: the automation tree (every container and
+  // identifier, as XCUITest sees it) for the automation clients, the flattened
+  // tree VoiceOver reads for the rest. UNSPECIFIED claims no client, the
+  // historical behaviour, so an older client is unaffected; an older server
+  // ignores this field. These numbers are not the accessibility translator's
+  // own values; the companion maps each one by name.
+  enum ClientType {
+    CLIENT_TYPE_UNSPECIFIED = 0;
+    CLIENT_TYPE_NO_CLIENT = 1;
+    CLIENT_TYPE_UNIDENTIFIED = 2;
+    // Automation clients.
+    CLIENT_TYPE_APPLICATION = 3;
+    CLIENT_TYPE_XCODE_HELPER = 4;
+    CLIENT_TYPE_XCTEST = 5;
+    CLIENT_TYPE_SCRIPTER = 6;
+    CLIENT_TYPE_SYSTEM_EVENTS = 7;
+    // Assistive technologies.
+    CLIENT_TYPE_VOICE_OVER = 8;
+    CLIENT_TYPE_SWITCH_CONTROL = 9;
+    CLIENT_TYPE_FULL_KEYBOARD_ACCESS = 10;
+    CLIENT_TYPE_VOICE_CONTROL = 11;
+    CLIENT_TYPE_ACCESSIBILITY_INSPECTOR = 12;
+  }
+  ClientType client_type = 14;
 }
 
 message AccessibilityInfoResponse {
@@ -389,6 +534,11 @@ message AccessibilityActionRequest {
   // case-insensitively. Absent on an older client, which matches
   // case-sensitively as before.
   bool ignore_case = 9;
+  // Which backend serves the action, for every action including wait.
+  // UNSPECIFIED preserves the historical behaviour, so an older client — or
+  // one that does not ask — is unaffected; an older server ignores this field
+  // entirely and acts as if it were unset.
+  AccessibilityInfoRequest.Backend backend = 11;
 
   message Tap {
     bool check_expected_value = 1;
@@ -433,7 +583,17 @@ message AccessibilityActionRequest {
     double delta = 8;
   }
 
+  message Wait {
+    double timeout = 1;
+    double poll_interval = 2;
+    // Superseded by AccessibilityActionRequest.backend, which every action
+    // shares. Still read when that field is unset, so a client older than it
+    // keeps selecting a backend for wait.
+    AccessibilityInfoRequest.Backend backend = 3 [ deprecated = true ];
+  }
+
   oneof action {
+    Wait wait = 10;
     Tap tap = 5;
     Scroll scroll = 6;
     SetValue set_value = 7;
@@ -441,7 +601,89 @@ message AccessibilityActionRequest {
   }
 }
 
-message AccessibilityActionResponse {}
+message AccessibilityActionResponse {
+  enum WaitResult {
+    UNSPECIFIED = 0;
+    FOUND = 1;
+    TIMED_OUT = 2;
+  }
+  WaitResult wait_result = 1;
+
+  message WaitResponse {
+    WaitResult result = 1;
+    string message = 2;
+    // Absent when the backend does not supply diagnostics. An empty message
+    // with no read_error means the final read found no values for the key.
+    WaitDiagnostics diagnostics = 3;
+  }
+  // New companions populate both fields. Clients use wait_result when wait
+  // is absent, as it is on older companions.
+  WaitResponse wait = 2;
+
+  message WaitDiagnostics {
+    // Nonmatching values of the searched key from the final poll only.
+    repeated string unmatched_values = 1;
+    bool truncated = 2;
+    string read_error = 3;
+  }
+}
+
+// Streams an application's quiescence until the client cancels or the
+// application exits. Simulator targets on the AXBRIDGE backend only.
+message AccessibilityQuiescenceRequest {
+  // No target follows the frontmost application.
+  oneof target {
+    uint64 pid = 1;
+    string bundle_id = 2;
+  }
+  // Each tunable is in its own oneof for presence, since zero is a meaningful
+  // value: unset takes the companion's default.
+  oneof busy_threshold {
+    // How long a signal may go unanswered before the application is busy.
+    uint32 busy_threshold_ms = 3;
+  }
+  oneof quiet_window {
+    // How long every signal must stay answered before the application is
+    // quiet.
+    uint32 quiet_window_ms = 4;
+  }
+}
+
+message AccessibilityQuiescenceResponse {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    BUSY = 1;
+    SETTLING = 2;
+    QUIET = 3;
+  }
+  enum Signal {
+    SIGNAL_UNSPECIFIED = 0;
+    RUN_LOOP_IDLE = 1;
+    ANIMATIONS_INACTIVE = 2;
+  }
+  // Sent once the state is known and then on every change.
+  message StateChanged {
+    State state = 1;
+    // The signals that have gone unanswered; set only when BUSY.
+    repeated Signal busy_signals = 2;
+  }
+  // A touch sequence finished. Informational: it does not change the state.
+  message TouchesCompleted {}
+  // A stream following the frontmost application moved to pid. Its state
+  // starts over.
+  message TargetChanged {}
+  // The application exited. The last response of the stream.
+  message TargetExited {}
+
+  // The application the event is about.
+  uint64 pid = 1;
+  oneof event {
+    StateChanged state = 2;
+    TouchesCompleted touches_completed = 3;
+    TargetChanged target_changed = 4;
+    TargetExited target_exited = 5;
+  }
+}
 
 message ApproveRequest {
   enum Permission {
@@ -524,6 +766,23 @@ message PhotosClearRequest {}
 
 message PhotosClearResponse {}
 
+// Reads or changes the lock state of an iOS simulator through SpringBoard.
+// LOCK and UNLOCK are idempotent and answer once SpringBoard reports the new
+// state; UNLOCK fails on a device with a passcode.
+message LockScreenRequest {
+  enum Action {
+    STATE = 0;
+    LOCK = 1;
+    UNLOCK = 2;
+  }
+  Action action = 1;
+}
+
+// The lock state SpringBoard reports once the request is done.
+message LockScreenResponse {
+  bool locked = 1;
+}
+
 message TargetDescriptionRequest {
   bool fetch_diagnostics = 1;
 }
@@ -549,6 +808,10 @@ message HIDEvent {
     LOCK = 2;
     SIDE_BUTTON = 3;
     SIRI = 4;
+    PLAY_PAUSE = 5;
+    VOLUME_UP = 6;
+    VOLUME_DOWN = 7;
+    EJECT = 8;
   }
 
   message HIDButton {
@@ -603,6 +866,14 @@ message HIDEvent {
 
   message HIDShake {}
 
+  message HIDHinge {
+    // Degrees from 0 (closed) to 180 (flat), inclusive.
+    double angle = 1;
+  }
+
+  // Experimental display-selection clients used field 7.
+  reserved 7;
+
   oneof event {
     HIDPress press = 1;
     HIDSwipe swipe = 2;
@@ -610,6 +881,7 @@ message HIDEvent {
     HIDPinch pinch = 4;
     HIDOrientation orientation = 5;
     HIDShake shake = 6;
+    HIDHinge hinge = 8;
   }
 }
 
@@ -642,6 +914,25 @@ message TargetDescription {
   string architecture = 7;
   bytes extended = 9;
   bytes diagnostics = 10;
+  // Every display a booted simulator reports. Empty for any other target, and
+  // from a companion that predates this field.
+  repeated Display displays = 11;
+}
+
+message Display {
+  // Names this display in a video request.
+  string unique_id = 1;
+  // The runtime's name, which need not be readable: an iPhone Duo reports
+  // "LCD" for its cover display and "LCD-1" for its inner one.
+  string name = 2;
+  // Whether the guest is presenting on this display.
+  bool active = 3;
+  // Built into the device, rather than external or wireless.
+  bool integrated = 4;
+  // Pixels, in the current interface orientation.
+  uint64 width = 5;
+  uint64 height = 6;
+  double density = 7;
 }
 
 message LogRequest {
@@ -686,6 +977,13 @@ message RecordRequest {
     double avg_bitrate = 6;
     // Maximum seconds between forced key frames. Default 4.
     double key_frame_rate = 7;
+    // Also record what the simulator's apps play, as an AAC track in the
+    // recording. Only apps launched through idb are captured: launching
+    // arms them, and they keep nothing until a recording asks. A companion
+    // that cannot record audio for the target fails the request. One older
+    // than this field ignores it: its Applied, if sent, has `audio` false,
+    // and no Audio follows the recording.
+    bool audio = 8;
   }
   message Stop {}
   oneof control {
@@ -706,14 +1004,49 @@ message RecordResponse {
     double avg_bitrate = 3;
     double key_frame_rate = 4;
     double compression_quality = 5;
+    // True when the companion is recording audio for this request.
+    bool audio = 6;
+  }
+  // One process whose sound is in a recording's audio.
+  message AudioProcess {
+    int32 pid = 1;
+    string name = 2;
+    // Frames of its output in the audio.
+    uint64 frames = 3;
+    // Frames it played but could not keep, or -1 when it exited during the
+    // recording without saying.
+    int64 dropped_frames = 4;
+    // Frames it played at a rate other than the audio's, left out.
+    uint64 unmixed_frames = 5;
+    // Times its audio was moved back onto the host clock after its device
+    // clock drifted.
+    uint64 realignments = 6;
+  }
+  // What a recording's audio holds.
+  message Audio {
+    // Seconds from the recording's start to the first captured frame,
+    // negative when the audio began first and that much was cut.
+    double offset = 1;
+    // Frames of audio in the recording's track.
+    uint64 frames = 2;
+    double sample_rate = 3;
+    // A two-channel, 32-bit float WAV of everything captured, uncut, written
+    // beside a recording saved to the request's file_path. Empty when the
+    // recording is sent back as data, or when nothing played.
+    string wav_file_path = 4;
+    repeated AudioProcess processes = 5;
+    // What a process reported when it could not capture.
+    repeated string failures = 6;
   }
   oneof output {
     bytes log_output = 1;
     Payload payload = 2;
     // Sent once, before any payload, and only when the request set at least
-    // one encode option. A client that set one and did not receive this is
-    // talking to a companion that silently dropped it.
+    // one encode option or asked for audio. A client that set one and did
+    // not receive this is talking to a companion that silently dropped it.
     Applied applied = 3;
+    // Sent once, after a recording with audio stops and before its payload.
+    Audio audio = 4;
   }
 }
 
@@ -776,41 +1109,39 @@ message AddMediaRequest {
 
 message AddMediaResponse {}
 
-message InstrumentsRunRequest {
-  message InstrumentsTimings {
-    double terminate_timeout = 1;
-    double launch_retry_timeout = 2;
-    double launch_error_timeout = 3;
-    double operation_duration = 4;
-  }
+// A companion on the client's machine is sent one `file_path` naming a WAV
+// file. A remote companion is sent the file's raw bytes in `data` frames, not a
+// tar archive; `compression` and `url` are refused.
+message InjectAudioRequest {
+  Payload payload = 1;
+}
+
+message InjectAudioResponse {}
+
+// Plays video files into the cameras of apps the companion launches while the
+// injection runs. The client sends `start` once, then `stop` (or closes its
+// stream) to end the injection.
+message InjectVideoRequest {
   message Start {
-    string template_name = 2;
-    string app_bundle_id = 3;
-    map<string, string> environment = 4;
-    repeated string arguments = 5;
-    InstrumentsTimings timings = 6;
-    repeated string tool_arguments = 7;
+    // Files on the companion's host. When `front_path` is empty the front
+    // camera shows `back_path` too.
+    string back_path = 1;
+    string front_path = 2;
+    // Play until stopped, rather than ending once a camera has shown the
+    // whole video.
+    bool loop = 3;
   }
-  message Stop {
-    repeated string post_process_arguments = 1;
-  }
+  message Stop {}
   oneof control {
     Start start = 1;
     Stop stop = 2;
   }
 }
 
-message InstrumentsRunResponse {
-  enum State {
-    UNKNOWN = 0;
-    RUNNING_INSTRUMENTS = 1;
-    POST_PROCESSING = 2;
-  }
-  oneof output {
-    bytes log_output = 1;
-    Payload payload = 2;
-    State state = 3;
-  }
+// Sent once the simulator is armed, then whenever the set of processes
+// showing the video changes.
+message InjectVideoResponse {
+  repeated string processes = 1;
 }
 
 message XctraceRecordRequest {
@@ -1073,6 +1404,17 @@ message ReplRequest {
   message Execute {
     bytes dylib = 1;
     string symbol = 2;
+    // Optional. When set, the companion loads the dylib only if the app it
+    // serves carries this build UUID: the `build_uuid` in the `BuildInfo.json`
+    // the Apple prelude writes into a bundle built with
+    // `include_build_info_file` (at the bundle root on iOS, under
+    // Contents/Resources on macOS). Compared case-insensitively. An app without
+    // the file, or a context that is not APP, is a rejection, not a pass; see
+    // Result.rejection.
+    string expected_build_uuid = 3;
+    // Optional. As above, against the Mach-O UUID (LC_UUID) of the app's main
+    // executable, which is what a dynamic-replacement dylib's symbols bind to.
+    string expected_executable_uuid = 4;
   }
   // Sent to end the session (also implied by closing the stream).
   message Stop {}
@@ -1111,6 +1453,11 @@ message ReplResponse {
     // regenerated on relaunch, so the driver can append to the same session
     // report while a reset (a new session) starts a fresh one.
     string session_id = 7;
+    // Whether this companion honours Execute.expected_build_uuid and
+    // Execute.expected_executable_uuid. A driver that sets either must refuse
+    // to send to a companion that reports false (an older companion), since
+    // that companion would load the dylib unchecked.
+    bool verifies_build_uuid = 8;
   }
   // The result of executing one Execute message.
   message Result {
@@ -1133,6 +1480,24 @@ message ReplResponse {
       string container_path = 2;
     }
     repeated Artifact artifacts = 4;
+    // Why the companion refused to load the dylib, when `success` is false
+    // because an Execute.expected_*_uuid was not met. NOT_REJECTED for every
+    // other result, including a dylib that loaded and then failed.
+    enum Rejection {
+      NOT_REJECTED = 0;
+      // The app's BuildInfo.json names another build UUID.
+      BUILD_UUID_MISMATCH = 1;
+      // The app has no readable BuildInfo.json, so its build UUID is unknown.
+      BUILD_UUID_UNAVAILABLE = 2;
+      // The app's main executable has another LC_UUID.
+      EXECUTABLE_UUID_MISMATCH = 3;
+      // The app's main executable UUID could not be read.
+      EXECUTABLE_UUID_UNAVAILABLE = 4;
+      // The session serves no app (the SIMULATOR or TEST context), so there
+      // is nothing to compare against.
+      UNSUPPORTED_CONTEXT = 5;
+    }
+    Rejection rejection = 5;
   }
   // The session has ended.
   message Stopped {
@@ -1266,6 +1631,34 @@ message SendNotificationRequest {
 
 message SendNotificationResponse {}
 
+message DeliveredNotificationsRequest {
+  string bundle_id = 1;
+}
+
+message DeliveredNotification {
+  string bundle_id = 1;
+  string identifier = 2;
+  string title = 3;
+  string subtitle = 4;
+  string body = 5;
+  string thread_identifier = 6;
+  // Presence distinguishes a record with no date from one dated at the Unix
+  // epoch while remaining compatible with older protobuf generators.
+  oneof optional_date {
+    double date = 7;
+  }
+}
+
+message DeliveredNotificationsResponse {
+  repeated DeliveredNotification notifications = 1;
+}
+
+message ClearDeliveredNotificationsRequest {
+  string bundle_id = 1;
+}
+
+message ClearDeliveredNotificationsResponse {}
+
 message DapRequest {
   message Start {
     string debugger_pkg_id = 1;
@@ -1299,3 +1692,262 @@ message DapResponse {
 message SimulateMemoryWarningRequest {}
 
 message SimulateMemoryWarningResponse {}
+
+// Sent Start, then optionally Stop. Stop ends a `resources` profile, or a
+// `trace` before its duration with what it recorded so far; the other profilers
+// run to completion.
+message ProfileRequest {
+  message Target {
+    oneof target {
+      uint64 pid = 1;
+      // The running process of an installed application.
+      string bundle_id = 2;
+      // Launches the application, so the profile covers its startup. Only
+      // `trace` supports it.
+      string launch_bundle_id = 3;
+      // Every process on the target. Only `trace` supports it.
+      bool all_processes = 4;
+    }
+  }
+  message Leaks {}
+  message Memgraph {}
+  message Heap {}
+  message Sample {
+    uint32 seconds = 1;
+  }
+  message Vmmap {}
+  message Footprint {}
+  message Resources {
+    enum Scope {
+      APP = 0;
+      APP_AND_HELPERS = 1;
+    }
+    uint64 interval_ms = 1;
+    Scope scope = 2;
+  }
+  message Trace {
+    string template = 1;
+    // Empty exports the tables the template is known for, such as
+    // `time-profile` for Time Profiler.
+    repeated string schemas = 2;
+    double duration_seconds = 3;
+    // The most rows of each table to report; zero reports every row.
+    uint64 row_limit = 4;
+  }
+  message Start {
+    Target target = 1;
+    oneof kind {
+      Leaks leaks = 2;
+      Memgraph memgraph = 3;
+      Heap heap = 4;
+      Sample sample = 5;
+      Vmmap vmmap = 6;
+      Footprint footprint = 7;
+      Resources resources = 8;
+      Trace trace = 9;
+    }
+    // Streams the file the profiler wrote, such as the memory graph or the
+    // trace, as a gzipped tar.
+    bool include_artifact = 10;
+  }
+  message Stop {}
+  oneof control {
+    Start start = 1;
+    Stop stop = 2;
+  }
+}
+
+// Any samples, then exactly one result, then the artifact in chunks if it was
+// requested.
+message ProfileResponse {
+  message Result {
+    // Unset for `resources`, which reports through samples instead.
+    ProfileReport report = 1;
+    // What the tool wrote, unparsed.
+    bytes tool_output = 2;
+  }
+  oneof output {
+    ProfileResourceSample sample = 1;
+    Result result = 2;
+    Payload artifact = 3;
+  }
+}
+
+message ProfileReport {
+  oneof report {
+    ProfileLeaksReport leaks = 1;
+    ProfileHeapReport heap = 2;
+    ProfileSampleReport sample = 3;
+    ProfileVmmapReport vmmap = 4;
+    ProfileFootprintReport footprint = 5;
+    ProfileTraceReport trace = 6;
+  }
+}
+
+message ProfiledProcess {
+  string name = 1;
+  int32 pid = 2;
+  string identifier = 3;
+  optional uint64 physical_footprint_bytes = 4;
+  optional uint64 peak_physical_footprint_bytes = 5;
+}
+
+message ProfileFrame {
+  string symbol = 1;
+  string binary = 2;
+}
+
+message ProfileLeaksReport {
+  enum Kind {
+    LEAK = 0;
+    CYCLE = 1;
+  }
+  message Group {
+    Kind kind = 1;
+    string type_name = 2;
+    uint64 roots = 3;
+    uint64 nodes = 4;
+    uint64 bytes = 5;
+  }
+  message AllocationStack {
+    Kind kind = 1;
+    string type_name = 2;
+    uint64 instances = 3;
+    repeated ProfileFrame frames = 4;
+  }
+  ProfiledProcess process = 1;
+  uint64 leak_count = 2;
+  uint64 leaked_bytes = 3;
+  repeated Group groups = 4;
+  repeated AllocationStack allocation_stacks = 5;
+}
+
+message ProfileHeapReport {
+  message Class {
+    string class_name = 1;
+    uint64 count = 2;
+    uint64 bytes = 3;
+    string kind = 4;
+    string binary = 5;
+  }
+  ProfiledProcess process = 1;
+  uint64 node_count = 2;
+  uint64 bytes = 3;
+  repeated Class classes = 4;
+}
+
+message ProfileSampleReport {
+  message Thread {
+    string name = 1;
+    uint64 samples = 2;
+  }
+  message Frame {
+    ProfileFrame frame = 1;
+    uint64 samples = 2;
+  }
+  message Stack {
+    repeated ProfileFrame frames = 1;
+    uint64 samples = 2;
+  }
+  ProfiledProcess process = 1;
+  uint64 total_samples = 2;
+  uint64 busy_samples = 3;
+  repeated Thread threads = 4;
+  repeated Frame busy_frames = 5;
+  repeated Stack stacks = 6;
+}
+
+message ProfileVmmapReport {
+  message Region {
+    string type = 1;
+    uint64 virtual_bytes = 2;
+    uint64 resident_bytes = 3;
+    uint64 dirty_bytes = 4;
+    uint64 swapped_bytes = 5;
+    uint64 region_count = 6;
+  }
+  ProfiledProcess process = 1;
+  repeated Region regions = 2;
+  Region total = 3;
+}
+
+message ProfileFootprintReport {
+  message Category {
+    string name = 1;
+    uint64 dirty_bytes = 2;
+    uint64 swapped_bytes = 3;
+    uint64 region_count = 4;
+  }
+  string name = 1;
+  int32 pid = 2;
+  uint64 footprint_bytes = 3;
+  uint64 peak_footprint_bytes = 4;
+  // vmmap's dirty and swapped memory per region type, largest first. These
+  // count shared library pages that the footprint attributes elsewhere, so they
+  // need not sum to it.
+  repeated Category categories = 5;
+}
+
+message ProfileTraceReport {
+  message Process {
+    string name = 1;
+    int32 pid = 2;
+    string path = 3;
+  }
+  message Run {
+    uint64 number = 1;
+    string template_name = 2;
+    optional double duration_seconds = 3;
+    string end_reason = 4;
+    repeated Process processes = 5;
+    repeated string schemas = 6;
+  }
+  message Column {
+    string mnemonic = 1;
+    string name = 2;
+    string engineering_type = 3;
+  }
+  message Backtrace {
+    // Innermost first.
+    repeated ProfileFrame frames = 1;
+  }
+  message Value {
+    oneof value {
+      // The column has no value in this row.
+      bool empty = 1;
+      string text = 2;
+      Backtrace backtrace = 3;
+    }
+  }
+  message Row {
+    repeated Value values = 1;
+  }
+  message Table {
+    string schema = 1;
+    repeated Column columns = 2;
+    // Every row in the table, including any beyond the row limit.
+    uint64 row_count = 3;
+    repeated Row rows = 4;
+  }
+  repeated Run runs = 1;
+  // The exported tables of the last run.
+  repeated Table tables = 2;
+}
+
+message ProfileResourceSample {
+  int32 pid = 1;
+  string process_name = 2;
+  int64 timestamp_ms = 3;
+  int64 elapsed_ms = 4;
+  // Unset for the first sample, which has no interval to measure over.
+  optional double cpu_pct = 5;
+  uint64 footprint_bytes = 6;
+  uint64 resident_bytes = 7;
+  uint64 instructions = 8;
+  uint64 cycles = 9;
+  uint64 disk_bytes_read = 10;
+  uint64 disk_bytes_written = 11;
+  uint64 interrupt_wakeups = 12;
+  uint64 package_idle_wakeups = 13;
+  uint64 billed_energy_nano_joules = 14;
+}

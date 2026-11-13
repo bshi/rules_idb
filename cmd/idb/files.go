@@ -15,7 +15,7 @@ import (
 // rm) go through call.
 var fileCommands = []command{
 	{"pull", "SOURCE DIRECTORY", "copy a file from a container into a host directory", runPull},
-	{"push", "SOURCE... DESTINATION", "copy host files into a container (crashes the pinned companion; see LIMITATIONS.md)", runPush},
+	{"push", "SOURCE... DESTINATION", "copy host files into a container", runPush},
 }
 
 // containerFlags adds -container and -bundle-id to f. The returned function

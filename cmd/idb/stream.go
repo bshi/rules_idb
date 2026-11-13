@@ -15,9 +15,9 @@ import (
 // for the companion to finish the file, and exit.
 var streamCommands = []command{
 	{"log", "[PREDICATE...]", "stream the target's system log; -companion streams the companion's own log", runLog},
-	{"record", "FILE", "record the screen to an MP4 file (crashes the pinned companion; see LIMITATIONS.md)", runRecord},
-	{"video-stream", "FILE", "stream encoded video frames to a file (crashes the pinned companion; see LIMITATIONS.md)", runVideoStream},
-	{"tail", "PATH", "stream appends to a file on the target (crashes the pinned companion; see LIMITATIONS.md)", runTail},
+	{"record", "FILE", "record the screen to an MP4 file", runRecord},
+	{"video-stream", "FILE", "stream encoded video frames to a file", runVideoStream},
+	{"tail", "PATH", "stream appends to a file on the target", runTail},
 }
 
 // stopGrace bounds the wait after a stop message. The companion finishes

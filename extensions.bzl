@@ -10,8 +10,8 @@ fetching it here loses nothing.
 Note three details about the pinned binary:
 
 **It runs only on Apple Silicon.** Upstream stopped marking tags as
-prereleases at v1.5.1, so v1.5.4 is a stable release. The Homebrew formula
-ships v1.5.4, and so does this extension. Upstream builds each release on a
+prereleases at v1.5.1, so v1.7.8 is a stable release. The Homebrew formula
+ships v1.7.8, and so does this extension. Upstream builds each release on a
 macOS 26 runner, for arm64 only. As a result, the binary needs macOS 15 or
 newer, Xcode 26 or newer, and an Apple Silicon host. The extension fails on
 an Intel Mac. The last universal release, v1.1.8, is from 2022 and predates
@@ -35,11 +35,11 @@ To update the pin, set `_VERSION` and `_SHA256`. Upstream publishes the
 checksum beside the archive as `idb-companion.macos-arm64.tar.gz.sha256`.
 """
 
-_VERSION = "1.5.4"
+_VERSION = "1.7.8"
 
 # Upstream builds arm64 only, so there is one archive and no per-platform
 # table. Only Apple Silicon Macs can run this binary.
-_SHA256 = "cca3e9eecc08dbf9184818fe5a2a36ac42da189c02d82886add2122dece3b630"
+_SHA256 = "44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2"
 
 _BUILD = """\
 # The whole archive. The companion finds Resources/ next to its own
@@ -67,7 +67,7 @@ def _idb_companion_repo_impl(rctx):
     if rctx.os.arch not in ("aarch64", "arm64"):
         fail(
             "idb_companion v{v} runs only on arm64, but this host is {arch}. ".format(v = _VERSION, arch = rctx.os.arch) +
-            "Upstream builds every v1.5 release for arm64 only. " +
+            "Upstream builds every release since v1.5 for arm64 only. " +
             "The last universal release, v1.1.8 from 2022, predates Xcode 26. " +
             "rules_idb therefore supports only Apple Silicon Macs.",
         )
